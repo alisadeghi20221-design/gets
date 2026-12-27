@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uams.internal/contracts/events/WorkspaceRequested.v1.schema.json",
+  "title": "WorkspaceRequested v1 payload",
+  "description": "Emitted in the same database transaction that creates an editor account when the subsystem requires editors and editor workspaces are enabled. It is not re-emitted on later profile edits. Failure of GIS provisioning must not delete the UAMS account. WebGIS Inbox must enforce idempotency on eventId and uniqueness of (userId, subsystemId).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userId", "username", "subsystemId", "subsystemCode", "requestedAtUtc"],
+  "properties": {
+    "userId": { "type": "string", "format": "uuid" },
+    "username": { "type": "string", "minLength": 1 },
+    "subsystemId": { "type": "string", "format": "uuid" },
+    "subsystemCode": { "type": "string", "minLength": 1 },
+    "requestedAtUtc": { "type": "string", "format": "date-time" }
+  }
+}

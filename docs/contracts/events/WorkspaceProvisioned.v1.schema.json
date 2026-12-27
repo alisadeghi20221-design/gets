@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uams.internal/contracts/events/WorkspaceProvisioned.v1.schema.json",
+  "title": "WorkspaceProvisioned v1 payload (planned consumer contract)",
+  "description": "Result event produced by WebGIS for a WorkspaceRequested event. UAMS Inbox will de-duplicate by envelope.eventId; UAMS does not currently consume this event because WebGIS is outside the approved implementation scope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestEventId", "workspaceId", "userId", "subsystemId", "status", "occurredAtUtc"],
+  "properties": {
+    "requestEventId": { "type": "string", "format": "uuid" },
+    "workspaceId": { "type": "string", "minLength": 1 },
+    "userId": { "type": "string", "format": "uuid" },
+    "subsystemId": { "type": "string", "format": "uuid" },
+    "status": { "type": "string", "enum": ["Provisioned", "Failed"] },
+    "errorCode": { "type": "string" },
+    "occurredAtUtc": { "type": "string", "format": "date-time" }
+  }
+}

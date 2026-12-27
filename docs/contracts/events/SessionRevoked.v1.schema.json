@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uams.internal/contracts/events/SessionRevoked.v1.schema.json",
+  "title": "SessionRevoked v1 payload",
+  "description": "When a UAMS session is ended (logout, inactivity/expiry, re-login, admin action, profile/password change, account deletion or security revocation), this event is written to the transactional outbox. Consumer Inbox must de-duplicate by envelope.eventId and validate online; revocation is authoritative in UAMS even if event delivery is delayed. The SignalR message sent to the browser group session:{sid} only carries eventId, reason, reasonText and occurredAtUtc and never contains a username.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sessionId", "userId", "subsystemId", "reason", "occurredAtUtc"],
+  "properties": {
+    "sessionId": { "type": "string", "format": "uuid" },
+    "userId": { "type": "string", "format": "uuid" },
+    "subsystemId": { "type": "string", "format": "uuid" },
+    "reason": {
+      "type": "string",
+      "enum": ["Logout", "BackToLogin", "Expired", "Inactivity", "ConcurrentLogin", "AdminTerminated", "ProfileModified", "PasswordChanged", "AccountDeleted", "SecurityRevoked", "Abnormal"]
+    },
+    "occurredAtUtc": { "type": "string", "format": "date-time" }
+  }
+}

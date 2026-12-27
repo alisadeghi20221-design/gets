@@ -1,0 +1,40 @@
+name: ci
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  uams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate traceability matrices
+        run: node scripts/check-traceability.mjs
+      - name: Install frontend dependencies and build
+        working-directory: products/uams/frontend
+        run: |
+          npm ci --legacy-peer-deps --no-audit --no-fund
+          npm run build
+      - name: Restore backend
+        run: dotnet restore products/uams/backend/tests/Uams.Tests/Uams.Tests.csproj
+      - name: Build backend
+        run: dotnet build products/uams/backend/src/Host/Uams.Host.csproj -c Release --no-restore
+      - name: Install dotnet-ef
+        run: dotnet tool install dotnet-ef --tool-path "$HOME/.dotnet-tools" --version 10.0.16
+      - name: Verify no pending EF model changes
+        env:
+          PATH: "$HOME/.dotnet-tools:$PATH"
+          ASPNETCORE_ENVIRONMENT: Development
+        run: dotnet ef migrations has-pending-model-changes --project products/uams/backend/src/Host/Uams.Host.csproj --startup-project products/uams/backend/src/Host/Uams.Host.csproj --no-build
+      - name: Test backend (real PostgreSQL/PostGIS via Testcontainers)
+        run: dotnet test products/uams/backend/tests/Uams.Tests/Uams.Tests.csproj -c Release --logger "console;verbosity=normal"
+      - name: Docker build
+        run: docker build -f infrastructure/docker/uams.Dockerfile -t uams:ci .

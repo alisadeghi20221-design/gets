@@ -1,0 +1,952 @@
+openapi: 3.1.0
+info:
+  title: UAMS API v1
+  version: 1.0.0
+  description: |
+    قرارداد عمومی محصول مستقل UAMS. همه زمان‌ها UTC هستند و تاریخ‌های نمایشی در رابط کاربری شمسی‌اند.
+    خطاها با application/problem+json و فیلدهای code, title/detail فارسی, traceId, status و در صورت وجود errors برمی‌گردند.
+    فرمان‌های تکرارپذیر باید Idempotency-Key داشته باشند (الزام سند؛ در برش فعلی برای ورود/تراکنش‌های محافظت‌شده پیاده شده است).
+servers:
+  - url: /
+    description: همان میزبان UAMS (در Production پشت Nginx با TLS)
+tags:
+  - name: Auth
+  - name: Sessions
+  - name: Authorization
+  - name: Activities
+  - name: Users
+  - name: Groups
+  - name: Roles
+  - name: Managers
+  - name: Settings
+  - name: Reports
+  - name: OIDC
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: uams.auth
+      description: کوکی HttpOnly نشست پنل UAMS؛ درخواست‌های تغییردهنده نیازمند هدر X-CSRF-Token برابر کوکی uams_csrf هستند.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: توکن دسترسی OIDC (عمر ۱۰ دقیقه). برای validate و check-batch پذیرفته می‌شود و نشست آنلاین بررسی می‌گردد.
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [status, title, detail, code, traceId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string, examples: [invalid_credentials, account_locked, origin_blocked, no_panel_access, forbidden, session_revoked, csrf_invalid, server_error] }
+        traceId: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, maxLength: 100 }
+        password: { type: string, format: password }
+        subsystem: { type: string, default: UAMS, description: کد زیرسامانه مقصد }
+        captchaId: { type: string, format: uuid, nullable: true }
+        captchaCode: { type: string, maxLength: 5, nullable: true }
+        returnUrl: { type: string, nullable: true, description: مسیر داخلی معتبر برای هدایت پس از ورود }
+    AuthOutcome:
+      type: object
+      required: [statusCode, code, message]
+      properties:
+        statusCode: { type: integer }
+        code: { type: string, examples: [ok, captcha_required, captcha_invalid, otp_required, invalid_credentials, account_locked, origin_blocked, no_panel_access] }
+        message: { type: string }
+        succeeded: { type: boolean }
+        requiresTwoFactor: { type: boolean }
+        challengeId: { type: string, format: uuid, nullable: true }
+        challengeExpiresAtUtc: { type: string, format: date-time, nullable: true }
+        captcha:
+          type: object
+          nullable: true
+          properties:
+            captchaId: { type: string, format: uuid }
+            imageDataUrl: { type: string, description: "data:image/svg+xml;base64,..." }
+            expiresAtUtc: { type: string, format: date-time }
+        accessDenied: { type: boolean }
+        activityTitle: { type: string, nullable: true }
+        canReturn: { type: boolean }
+        waitSeconds: { type: integer, nullable: true }
+        login:
+          type: object
+          nullable: true
+          properties:
+            sessionId: { type: string, format: uuid }
+            userId: { type: string, format: uuid }
+            username: { type: string }
+            displayName: { type: string }
+            subsystemId: { type: string, format: uuid }
+            subsystemCode: { type: string }
+            subsystemTitle: { type: string }
+            expiresAtUtc: { type: string, format: date-time }
+            isSuperAdmin: { type: boolean }
+    AccessCheckBatchRequest:
+      type: object
+      required: [activities]
+      properties:
+        activities:
+          type: array
+          maxItems: 200
+          items: { type: string }
+        resourceType: { type: string, nullable: true }
+    AccessDecision:
+      type: object
+      properties:
+        activity: { type: string }
+        title: { type: string }
+        hasPermission: { type: boolean }
+        isActivityEnabled: { type: boolean }
+        isMenuVisible: { type: boolean }
+        canExecute: { type: boolean }
+    SessionValidateResponse:
+      type: object
+      properties:
+        active: { type: boolean }
+        sub: { type: string, nullable: true }
+        username: { type: string, nullable: true }
+        sid: { type: string, format: uuid, nullable: true }
+        subsystem: { type: string, nullable: true }
+        subsystemId: { type: string, format: uuid, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+    TerminateSessionsRequest:
+      type: object
+      properties:
+        sessionIds:
+          type: array
+          items: { type: string, format: uuid }
+        sid: { type: string, format: uuid, description: جایگزین تک‌نشستی برای sessionIds }
+    EventEnvelope:
+      type: object
+      required: [eventId, type, schemaVersion, occurredAtUtc, correlationId, aggregateId, sequence, payload]
+      properties:
+        eventId: { type: string, format: uuid }
+        type: { type: string, examples: [SessionRevoked, WorkspaceRequested] }
+        schemaVersion: { type: integer, const: 1 }
+        occurredAtUtc: { type: string, format: date-time }
+        correlationId: { type: string }
+        aggregateId: { type: string }
+        sequence: { type: integer }
+        payload: { type: object }
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: ورود با نام کاربری/رمز، CAPTCHA و در صورت الزام، شروع OTP
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: ورود کامل یا نیاز به کد پیامکی (requiresTwoFactor)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthOutcome' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422':
+          description: خطای مرحله ورود (کد و پیام فارسی در بدنه؛ ممکن است چالش CAPTCHA جدید همراه باشد)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthOutcome' }
+  /api/v1/auth/login/otp:
+    post:
+      tags: [Auth]
+      summary: تأیید کد شش‌رقمی پیامکی و تکمیل ورود
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, code]
+              properties:
+                challengeId: { type: string, format: uuid }
+                code: { type: string, pattern: '^\d{6}$' }
+                returnUrl: { type: string, nullable: true }
+      responses:
+        '200':
+          description: ورود کامل
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthOutcome' }
+        '422':
+          description: کد نادرست/منقضی یا حساب قفل‌شده
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthOutcome' }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: پایان نشست جاری و پاک‌کردن کوکی‌ها
+      security: [{ cookieAuth: [] }]
+      responses:
+        '204': { description: نشست خاتمه یافت }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/captcha:
+    get:
+      tags: [Auth]
+      summary: دریافت چالش CAPTCHA پنج‌حرفی یک‌بارمصرف
+      security: []
+      parameters:
+        - { name: subsystem, in: query, schema: { type: string, default: UAMS } }
+      responses:
+        '200':
+          description: چالش تصویری
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  captchaId: { type: string, format: uuid }
+                  imageDataUrl: { type: string }
+                  expiresAtUtc: { type: string, format: date-time }
+  /api/v1/auth/login-context:
+    get:
+      tags: [Auth]
+      summary: بررسی نیاز اولیه به CAPTCHA و الزام OTP برای یک زیرسامانه/نام کاربری
+      security: []
+      parameters:
+        - { name: subsystem, in: query, schema: { type: string, default: UAMS } }
+        - { name: username, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: زمینه ورود
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subsystemCode: { type: string }
+                  subsystemTitle: { type: string }
+                  captchaRequired: { type: boolean }
+                  twoFactorRequired: { type: boolean }
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: وضعیت حساب، زیرسامانه‌های تحت مدیریت، نشست جاری و سیاست‌های مؤثر
+      responses:
+        '200': { description: اطلاعات کاربر جاری }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/me/menu:
+    get:
+      tags: [Authorization]
+      summary: فعالیت‌های مجاز، فعال و قابل نمایش در منوی نشست جاری
+      responses:
+        '200':
+          description: فهرست فعالیت‌های قابل نمایش همراه accessVersion
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessVersion: { type: integer }
+                  subsystem: { type: object }
+                  visibleActivities: { type: array, items: { type: object } }
+  /api/v1/me/change-password:
+    post:
+      tags: [Auth]
+      summary: تغییر رمز داخلی خود با ارائه رمز فعلی
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword, confirmPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password }
+                confirmPassword: { type: string, format: password }
+      responses:
+        '200': { description: رمز تغییر کرد؛ همه نشست‌های کاربر خاتمه یافت }
+        '400': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions/validate:
+    post:
+      tags: [Sessions]
+      summary: اعتبارسنجی آنلاین نشست (کوکی پنل، مدیر ارشد یا توکن Bearer معتبر OIDC)
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: وضعیت نشست
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionValidateResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions/active:
+    get:
+      tags: [Sessions]
+      summary: نظارت بر همه نشست‌های فعال سازمان (نیازمند مجوز ActiveSessions)
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: subsystemId, in: query, schema: { type: string, format: uuid } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [lastActivity, username, subsystem, login] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: صفحه‌ای از نشست‌ها همراه total }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions/terminate:
+    post:
+      tags: [Sessions]
+      summary: خاتمه مدیریتی یک یا چند نشست با علت AdminTerminated و اعلان زنده
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TerminateSessionsRequest' }
+      responses:
+        '200':
+          description: نتیجه خاتمه
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminated: { type: integer }
+                  message: { type: string }
+                  terminations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sid: { type: string, format: uuid }
+                        terminatedAt: { type: string, format: date-time }
+                        reason: { type: string, const: AdminTerminated }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions/touch:
+    post:
+      tags: [Sessions]
+      summary: ثبت تعامل واقعی کاربر (کلیک/تایپ/اسکرول/لمس) برای مهلت بی‌فعالیتی
+      responses:
+        '200': { description: ثبت شد }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/sessions/presence:
+    post:
+      tags: [Sessions]
+      summary: Heartbeat حضور؛ مهلت بی‌فعالیتی را تمدید نمی‌کند
+      responses:
+        '200': { description: ثبت شد }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/access/check-batch:
+    post:
+      tags: [Authorization]
+      summary: بررسی دسترسی چند فعالیت برای نشست جاری (کوکی یا توکن Bearer دارای sid)
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessCheckBatchRequest' }
+      responses:
+        '200':
+          description: تصمیم‌ها و accessVersion
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessVersion: { type: integer }
+                  decisions:
+                    type: array
+                    items: { $ref: '#/components/schemas/AccessDecision' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/access/check-users:
+    post:
+      tags: [Authorization]
+      summary: بررسی مجوز چند فعالیت برای چند کاربر در حوزه مدیریت
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds, activities]
+              properties:
+                userIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+                activities: { type: array, items: { type: string } }
+                subsystemId: { type: string, format: uuid, nullable: true }
+      responses:
+        '200': { description: نتایج به ازای هر کاربر/فعالیت همراه عنوان قابل فهم }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/access/tree:
+    get:
+      tags: [Authorization]
+      summary: درخت رنگی دسترسی مؤثر برای کاربر/گروه/نقش
+      parameters:
+        - { name: subjectType, in: query, required: true, schema: { type: string, enum: [user, group, role] } }
+        - { name: subjectId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: فعالیت‌ها با رنگ green/red/gray/none و isActivityEnabled }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/access/refresh:
+    post:
+      tags: [Authorization]
+      summary: به‌روزرسانی مؤثر دسترسی کاربران در حوزه مجاز
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subsystemIds: { type: array, items: { type: string, format: uuid }, nullable: true }
+      responses:
+        '200': { description: تعداد ترکیب‌های بازمحاسبه‌شده }
+  /api/v1/activities/tree:
+    get:
+      tags: [Activities]
+      summary: درخت فعالیت‌ها در حوزه مدیریت بیننده
+      responses:
+        '200': { description: فهرست مسطح فعالیت‌ها همراه canManageStructure }
+  /api/v1/activities:
+    post:
+      tags: [Activities]
+      summary: ایجاد شاخه سطح اول (زیرسامانه) یا زیرفعالیت — فقط مدیر ارشد
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, title]
+              properties:
+                parentId: { type: string, format: uuid, nullable: true }
+                code: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]*$' }
+                title: { type: string, maxLength: 250 }
+                category: { type: string, maxLength: 150, nullable: true }
+                isEnabled: { type: boolean, default: true }
+                requiresEditor: { type: boolean, default: false }
+      responses:
+        '201': { description: فعالیت ایجادشده }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/activities/{id}:
+    put:
+      tags: [Activities]
+      summary: ویرایش عنوان/دسته/وضعیت/ویژگی‌ها؛ نام انگلیسی تغییرناپذیر
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, isEnabled, requiresEditor]
+              properties:
+                title: { type: string }
+                category: { type: string, nullable: true }
+                isEnabled: { type: boolean }
+                requiresEditor: { type: boolean }
+                isRegional: { type: boolean }
+                metadataJson: { type: string, nullable: true }
+      responses:
+        '200': { description: ویرایش شد }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Activities]
+      summary: حذف برگشت‌ناپذیر فعالیت (بدون فرزند) یا شاخه ریشه بدون داده وابسته — فقط مدیر ارشد
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: حذف شد }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/activities/{id}/users:
+    get:
+      tags: [Activities]
+      summary: کاربران فعال و منقضی‌نشده دارای دسترسی مؤثر به فعالیت
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: فهرست کاربران دارای دسترسی }
+  /api/v1/activities/{id}/eligible-users:
+    get:
+      tags: [Activities]
+      summary: کاربران واجد شرایط اعطای دسترسی (فعال، غیرویژه، بدون دسترسی فعلی)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: کاربران قابل انتخاب }
+  /api/v1/activities/{id}/users/grant:
+    post:
+      tags: [Activities]
+      summary: اعطای دسترسی به یک یا چند کاربر با انتخاب شمول زیرمجموعه‌ها
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds]
+              properties:
+                userIds: { type: array, items: { type: string, format: uuid } }
+                includeDescendants: { type: boolean, default: false }
+      responses:
+        '200': { description: اعطا شد }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /api/v1/activities/{id}/users/revoke:
+    post:
+      tags: [Activities]
+      summary: لغو دسترسی کاربران (منع برای فعالیت و زیرمجموعه‌ها)؛ شامل مدیر فقط توسط مدیر ارشد
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds]
+              properties:
+                userIds: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '200': { description: لغو شد }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/activities/{id}/groups:
+    get:
+      tags: [Activities]
+      summary: گروه‌های زیرسامانه و وضعیت تخصیص مستقیم آن‌ها به فعالیت
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: فهرست گروه‌ها }
+  /api/v1/activities/{id}/groups/grant:
+    post:
+      tags: [Activities]
+      summary: اعطای دسترسی گروه همراه با انتخاب شمول زیرمجموعه‌ها
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupId]
+              properties:
+                groupId: { type: string, format: uuid }
+                includeDescendants: { type: boolean, default: false }
+      responses:
+        '200': { description: اعطا شد }
+  /api/v1/activities/{id}/groups/revoke:
+    post:
+      tags: [Activities]
+      summary: لغو دسترسی یک گروه (منع برای فعالیت و زیرمجموعه‌ها)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupId]
+              properties:
+                groupId: { type: string, format: uuid }
+      responses:
+        '200': { description: لغو شد }
+  /api/v1/activities/{id}/roles:
+    get:
+      tags: [Activities]
+      summary: نقش‌های زیرسامانه و وضعیت اتصال/پوشش آن‌ها
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: فهرست نقش‌ها }
+    post:
+      tags: [Activities]
+      summary: افزودن نقش به فعالیت (همیشه شامل همه زیرمجموعه‌ها)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roleId]
+              properties:
+                roleId: { type: string, format: uuid }
+      responses:
+        '200': { description: افزوده شد }
+  /api/v1/activities/{id}/roles/{roleId}:
+    delete:
+      tags: [Activities]
+      summary: جدا کردن نقش از فعالیت (فقط گرانت این نقش؛ سایر مسیرها باقی می‌مانند)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: roleId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: جدا شد }
+  /api/v1/users:
+    get:
+      tags: [Users]
+      summary: فهرست کاربران حوزه مدیریت با جست‌وجو، فیلتر، مرتب‌سازی و صفحه‌بندی
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: subsystemId, in: query, schema: { type: string, format: uuid } }
+        - { name: active, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: editor, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: pageSize, in: query, schema: { type: integer, maximum: 100 } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [username, displayName, expiresAt, isActive, isEditor, subsystem] } }
+        - { name: sortDir, in: query, schema: { type: string, enum: [asc, desc] } }
+      responses:
+        '200': { description: صفحه‌ای از کاربران }
+    post:
+      tags: [Users]
+      summary: ایجاد حساب داخلی یا سازمانی با اعتبارسنجی کامل و Outbox فضای کاری در صورت نیاز
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, displayName, subsystemId]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]*$' }
+                displayName: { type: string }
+                accountType: { type: string, enum: [Internal, Organizational] }
+                subsystemId: { type: string, format: uuid }
+                password: { type: string, format: password, nullable: true, description: فقط حساب داخلی }
+                confirmPassword: { type: string, format: password, nullable: true }
+                expiresAtUtc: { type: string, format: date-time, nullable: true }
+                phoneNumber: { type: string, nullable: true }
+                isEditor: { type: boolean }
+      responses:
+        '201': { description: حساب ایجاد شد؛ نتیجه شامل workspaceRequested }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /api/v1/users/{id}:
+    get:
+      tags: [Users]
+      summary: جزئیات کاربر همراه گروه‌ها، نقش‌ها و زیرسامانه‌های مدیریتی
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: جزئیات کاربر }
+    put:
+      tags: [Users]
+      summary: ویرایش مشخصات مجاز و خاتمه همه نشست‌های کاربر
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName, subsystemId, isEditor, isActive]
+              properties:
+                displayName: { type: string }
+                phoneNumber: { type: string, nullable: true }
+                expiresAtUtc: { type: string, format: date-time, nullable: true }
+                subsystemId: { type: string, format: uuid }
+                isEditor: { type: boolean }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: ویرایش شد؛ نشست‌ها خاتمه یافتند }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Users]
+      summary: حذف برگشت‌ناپذیر حساب و عضویت‌ها/نقش‌ها/نشست‌ها؛ مدیران فقط توسط مدیر ارشد
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '204': { description: حذف شد }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/users/{id}/reset-password:
+    post:
+      tags: [Users]
+      summary: تعیین رمز جدید داخلی توسط مدیر مجاز، رفع قفل و خاتمه همه نشست‌ها
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword, confirmPassword]
+              properties:
+                newPassword: { type: string, format: password }
+                confirmPassword: { type: string, format: password }
+      responses:
+        '200': { description: رمز تغییر کرد }
+        '422': { $ref: '#/components/responses/Problem' }
+  /api/v1/groups:
+    get:
+      tags: [Groups]
+      summary: فهرست گروه‌های حوزه مدیریت
+      responses: { '200': { description: صفحه‌ای از گروه‌ها } }
+    post:
+      tags: [Groups]
+      summary: ایجاد گروه در زیرسامانه تحت مدیریت
+      responses: { '201': { description: گروه ایجاد شد }, '409': { $ref: '#/components/responses/Problem' } }
+  /api/v1/groups/{id}:
+    put:
+      tags: [Groups]
+      summary: ویرایش نام فارسی/انگلیسی گروه
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: ویرایش شد } }
+    delete:
+      tags: [Groups]
+      summary: حذف گروه و عضویت‌ها/نقش‌ها/مجوزهای وابسته
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '204': { description: حذف شد } }
+  /api/v1/groups/{id}/members:
+    post:
+      tags: [Groups]
+      summary: افزودن عضو (نیازمند مدیریت زیرسامانه کاربر و گروه)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [userId], properties: { userId: { type: string, format: uuid } } }
+      responses: { '200': { description: افزوده شد }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/groups/{id}/roles:
+    post:
+      tags: [Groups]
+      summary: واگذاری نقش به گروه (نیازمند مدیریت هر دو زیرسامانه)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [roleId], properties: { roleId: { type: string, format: uuid } } }
+      responses: { '200': { description: واگذار شد } }
+  /api/v1/roles:
+    get:
+      tags: [Roles]
+      summary: فهرست نقش‌های حوزه مدیریت
+      responses: { '200': { description: صفحه‌ای از نقش‌ها } }
+    post:
+      tags: [Roles]
+      summary: ایجاد نقش در زیرسامانه تحت مدیریت
+      responses: { '201': { description: نقش ایجاد شد }, '409': { $ref: '#/components/responses/Problem' } }
+  /api/v1/roles/{id}:
+    put:
+      tags: [Roles]
+      summary: ویرایش نام فارسی/انگلیسی نقش
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: ویرایش شد } }
+    delete:
+      tags: [Roles]
+      summary: حذف نقش و واگذاری‌ها/مجوزهای وابسته
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '204': { description: حذف شد } }
+  /api/v1/managers/subsystems:
+    get:
+      tags: [Managers]
+      summary: فهرست همه زیرسامانه‌ها همراه شمار مدیران و canManage بیننده
+      responses: { '200': { description: فهرست زیرسامانه‌ها } }
+  /api/v1/managers/{subsystemId}/managers:
+    get:
+      tags: [Managers]
+      summary: مدیران یک زیرسامانه
+      parameters: [{ name: subsystemId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: مدیران همراه canManage/canRemove } }
+    post:
+      tags: [Managers]
+      summary: تعیین مدیر دیگر از کاربران همان زیرسامانه توسط مدیر ارشد یا مدیر فعلی
+      parameters: [{ name: subsystemId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [userId], properties: { userId: { type: string, format: uuid } } }
+      responses: { '200': { description: انتصاب انجام شد }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/managers/{subsystemId}/managers/{userId}:
+    delete:
+      tags: [Managers]
+      summary: لغو سمت مدیریتی — فقط مدیر ارشد؛ حساب و سایر دسترسی‌ها حفظ می‌شوند
+      parameters:
+        - { name: subsystemId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { '200': { description: سمت لغو شد }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/settings:
+    get:
+      tags: [Settings]
+      summary: تنظیمات سازمان و بازه‌های IP مجاز — فقط مدیر ارشد
+      responses: { '200': { description: تنظیمات }, '403': { $ref: '#/components/responses/Problem' } }
+    put:
+      tags: [Settings]
+      summary: ذخیره تنظیمات و سیاست‌ها پس از اعتبارسنجی بازه‌ها — فقط مدیر ارشد
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: شیء کامل تنظیمات (organizationName, sessionValidityHours, idleTimeoutMinutes, otpValidityMinutes, captchaThreshold, lockoutThreshold, originWaitMinutes, ...) }
+      responses:
+        '200': { description: "پیام «تنظیمات ثبت شد»" }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/settings/ip-ranges:
+    post:
+      tags: [Settings]
+      summary: افزودن بازه مجاز نشانی شبکه
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [startIp, endIp], properties: { startIp: { type: string, format: ipv4 }, endIp: { type: string, format: ipv4 } } }
+      responses: { '200': { description: افزوده شد }, '400': { $ref: '#/components/responses/Problem' } }
+  /api/v1/reports/login:
+    get:
+      tags: [Reports]
+      summary: گزارش ورود و خروج (همه کاربران برای دارای مجوز پیشرفته؛ در غیر این صورت فقط خود کاربر)
+      parameters:
+        - { name: startDate, in: query, schema: { type: string, format: date }, description: 'YYYY-MM-DD میلادی؛ پیش‌فرض ۷ روز اخیر' }
+        - { name: endDate, in: query, schema: { type: string, format: date }, description: 'حداکثر بازه ۱۰ روز شمسی/تقویمی' }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: username, in: query, schema: { type: string } }
+        - { name: result, in: query, schema: { type: string, enum: [Success, Relogin, Failed] } }
+        - { name: exitType, in: query, schema: { type: string, enum: [عادی, غیرعادی, اجباری] } }
+      responses:
+        '200': { description: آیتم‌ها، total، isPersonalOnly و بازه اعمال‌شده }
+        '400': { $ref: '#/components/responses/Problem' }
+  /api/v1/reports/activity:
+    get:
+      tags: [Reports]
+      summary: گزارش فعالیت کاربران (نیازمند AdvancedReports و فعال بودن EnableUserActivityLogging)
+      parameters:
+        - { name: startDate, in: query, schema: { type: string, format: date } }
+        - { name: endDate, in: query, schema: { type: string, format: date } }
+        - { name: actionType, in: query, schema: { type: string, enum: [FormOpened, ButtonClicked, InvalidRequest, Unauthorized, ServerError] } }
+        - { name: search, in: query, schema: { type: string } }
+      responses: { '200': { description: آیتم‌ها و total }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/reports/changes:
+    get:
+      tags: [Reports]
+      summary: گزارش تغییرات حساب، دسترسی و تنظیمات (نیازمند AdvancedReports)
+      parameters:
+        - { name: startDate, in: query, schema: { type: string, format: date } }
+        - { name: endDate, in: query, schema: { type: string, format: date } }
+        - { name: changeType, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+      responses: { '200': { description: آیتم‌ها و total }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/reports/errors:
+    get:
+      tags: [Reports]
+      summary: گزارش خطاهای سامانه (نیازمند AdvancedReports و ShowErrorReports)
+      responses: { '200': { description: آیتم‌ها و total }, '403': { $ref: '#/components/responses/Problem' } }
+  /api/v1/reports/integrity/{ledger}:
+    get:
+      tags: [Reports]
+      summary: بررسی زنجیره صحت دفتر login/activity/change و checkpoint
+      parameters: [{ name: ledger, in: path, required: true, schema: { type: string, enum: [login, activity, change] } }]
+      responses:
+        '200':
+          description: نتیجه بررسی صحت
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ledger: { type: string }
+                  valid: { type: boolean }
+                  firstInvalidId: { type: integer, nullable: true }
+                  message: { type: string }
+                  checkedCount: { type: integer }
+                  checkpointLastId: { type: integer, nullable: true }
+                  checkedAtUtc: { type: string, format: date-time }
+  /.well-known/openid-configuration:
+    get:
+      tags: [OIDC]
+      summary: کشف استاندارد OpenID Connect
+      security: []
+      responses: { '200': { description: سند کشف } }
+  /connect/authorize:
+    get:
+      tags: [OIDC]
+      summary: Authorization Code + PKCE؛ در نبود نشست به صفحه ورود UAMS هدایت می‌کند
+      security: [{ cookieAuth: [] }]
+      responses:
+        '302': { description: هدایت به login یا redirect_uri کلاینت با code }
+        '403': { $ref: '#/components/responses/Problem' }
+  /connect/token:
+    post:
+      tags: [OIDC]
+      summary: صدور توکن برای authorization_code، refresh_token و client_credentials
+      security: []
+      responses:
+        '200': { description: access_token (۱۰ دقیقه)، id_token/refresh_token در صورت مجاز }
+        '400': { description: 'OAuth error: invalid_grant/invalid_client/unsupported_grant_type' }
+  /connect/userinfo:
+    get:
+      tags: [OIDC]
+      summary: اطلاعات کاربر برای access token دارای sid؛ نشست آنلاین بررسی می‌شود
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: claims کاربر }, '401': { $ref: '#/components/responses/Problem' } }
+  /connect/logout:
+    get:
+      tags: [OIDC]
+      summary: خاتمه نشست OIDC و کوکی UAMS
+      responses: { '302': { description: هدایت خروج } }
+  /hubs/sessions:
+    get:
+      tags: [Sessions]
+      summary: کانال SignalR (negotiate/WebSocket) — عضویت گروه session:{sid} فقط توسط سرور
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200': { description: ارتقای اتصال / negotiate }
+        '401': { $ref: '#/components/responses/Problem' }
+  /health/live:
+    get:
+      tags: [Sessions]
+      summary: liveness فرآیند
+      security: []
+      responses: { '200': { description: "{status: live}" } }
+  /health/ready:
+    get:
+      tags: [Sessions]
+      summary: readiness (اتصال پایگاه داده)
+      security: []
+      responses: { '200': { description: ready }, '503': { description: not-ready } }
+responses:
+  Problem:
+    description: خطای استاندارد ProblemDetails فارسی
+    content:
+      application/problem+json:
+        schema: { $ref: '#/components/schemas/ProblemDetails' }
