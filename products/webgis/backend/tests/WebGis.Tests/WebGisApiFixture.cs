@@ -36,8 +36,8 @@ public static class TestUsers
 
 public sealed class FakeUamsGatewayClient : IUamsGatewayClient
 {
-    private static readonly string[] Viewer = ["WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Print", "WebGIS.Equipment.View", "WebGIS.Reports.Run", "WebGIS.Dashboards.View", "WebGIS.Network.Trace", "Login", "WebGIS.Login", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"];
-    private static readonly string[] Editor = Viewer.Concat(["WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete", "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Network.SetFlow", "WebGIS.Templates.Execute"]).Except(["WebGIS.Versioning.Post", "WebGIS.Administration.Layers"]).ToArray();
+    private static readonly string[] Viewer = ["WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Print", "WebGIS.Equipment.View", "WebGIS.Reports.Run", "WebGIS.Dashboards.View", "Login", "WebGIS.Login", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"];
+    private static readonly string[] Editor = Viewer.Concat(["WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete", "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Templates.Execute"]).Except(["WebGIS.Versioning.Post", "WebGIS.Administration.Layers"]).ToArray();
     private static readonly string[] LimitedEditor = Editor.Where(c => !c.StartsWith("WebGIS.Areas.", StringComparison.Ordinal)).Append("WebGIS.Areas.AM-01").ToArray();
     private static readonly string[] Manager = WebGisAuthSetup.KnownPermissions.Append("Login").Concat(["WebGIS.Login", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"]).ToArray();
     private static readonly string[] Restricted = Viewer.Append("WebGIS.Basemap.Restricted").ToArray();

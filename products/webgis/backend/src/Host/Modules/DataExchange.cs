@@ -42,98 +42,223 @@ public static partial class DataExchangeModule
     public static IEndpointRouteBuilder MapDataExchangeEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/export/layers/{layerId:guid}", ExportLayer).RequireAuthorization();
+        app.MapGet("/api/v1/export/network", ExportNetwork).RequireAuthorization();
+        app.MapPost("/api/v1/export/polygon/preview", PreviewPolygonExport).RequireAuthorization();
+        app.MapPost("/api/v1/export/polygon", ExportPolygon).RequireAuthorization();
         app.MapPost("/api/v1/import/layers", ImportLayer).RequireAuthorization();
         return app;
     }
 
     // ------------------------------------------------------------------ export
-    private static async Task<IResult> ExportLayer(Guid layerId, string? format, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
+    private sealed record PolygonExportRequest(JsonElement? Geometry, List<Guid>? LayerIds = null, string? Format = null);
+    private sealed record ExportSelection(
+        List<CatalogLayer> Layers,
+        Dictionary<Guid, List<FeatureHead>> HeadsByLayer,
+        Dictionary<Guid, CatalogArea> Areas,
+        Dictionary<Guid, CatalogEntityType> Types)
     {
-        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
-        var layer = await db.Layers.AsNoTracking().FirstOrDefaultAsync(l => l.Id == layerId, ct) ?? throw DomainException.NotFound("لایه یافت نشد");
+        public int Total => HeadsByLayer.Values.Sum(items => items.Count);
+    }
+
+    private static string NormalizeExportFormat(string? format)
+    {
         var fmt = (format ?? "geojson").Trim().ToLowerInvariant();
         if (fmt == "mdb")
             throw DomainException.BadRequest("خروجی MDB پشتیبانی نمی‌شود؛ برای خروجی از File Geodatabase (GDB) یا Shapefile استفاده کنید", "export_format_unsupported");
         if (fmt is not ("shp" or "shapefile" or "kml" or "kmz" or "gdb" or "geojson" or "json"))
             throw DomainException.BadRequest("فرمت خروجی پشتیبانی نمی‌شود (shp، kml، kmz، gdb، geojson)", "export_format_unsupported");
+        return fmt switch { "json" => "geojson", "shapefile" => "shp", _ => fmt };
+    }
+
+    private static List<Guid>? ParseLayerIds(string? layerIds)
+    {
+        if (string.IsNullOrWhiteSpace(layerIds)) return null;
+        var result = new List<Guid>();
+        foreach (var part in layerIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Guid.TryParse(part, out var id)) throw DomainException.BadRequest("شناسه لایه در پارامتر layerIds معتبر نیست");
+            result.Add(id);
+        }
+        return result.Count == 0 ? null : result;
+    }
+
+    /// <summary>
+    /// Collects the published features that the caller may export: only areas allowed by UAMS, optionally
+    /// narrowed to a set of layers and/or by a spatial predicate (the drawn polygon). No branch data is read.
+    /// </summary>
+    private static async Task<ExportSelection> SelectExportFeaturesAsync(
+        WebGisDbContext db, WebGisAuthz authz, IReadOnlyCollection<Guid>? requestedLayerIds, Func<Geometry, bool>? geometryFilter, CancellationToken ct)
+    {
         var accessibleAreas = await AreasModule.AccessibleAreaIdsAsync(db, authz, ct);
         if (accessibleAreas.Count == 0) throw DomainException.Forbidden("به هیچ اموری دسترسی ندارید", "no_area_access");
         var areas = await db.Areas.AsNoTracking().Where(a => accessibleAreas.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
-        var heads = await db.FeatureHeads.AsNoTracking()
-            .Where(h => h.TypeId == layer.TypeId && h.AreaId != null && accessibleAreas.Contains(h.AreaId.Value))
-            .OrderBy(h => h.BusinessCode).ToListAsync(ct);
-        if (heads.Count == 0) throw DomainException.Domain("برای این لایه در امور قابل دسترسی شما عارضه‌ای برای خروجی وجود ندارد", "empty_layer");
-
-        var features = new JsonArray();
-        foreach (var head in heads)
+        var allLayers = await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ThenBy(l => l.Code).ToListAsync(ct);
+        var layers = allLayers;
+        if (requestedLayerIds is { Count: > 0 })
         {
-            JsonObject attrs;
-            try { attrs = JsonNode.Parse(head.AttrsJson ?? "{}") as JsonObject ?? new JsonObject(); }
-            catch { attrs = new JsonObject(); }
-            var props = new JsonObject { ["business_code"] = head.BusinessCode };
-            if (head.AreaId is Guid areaId && areas.TryGetValue(areaId, out var area))
-            {
-                props["area_code"] = area.Code;
-                props["area_title"] = area.Title;
-            }
-            props["state"] = head.State;
-            props["revision"] = head.Revision;
-            foreach (var kv in attrs)
-                if (!props.ContainsKey(kv.Key)) props[kv.Key] = kv.Value?.DeepClone();
-            JsonNode? geomNode;
-            try { geomNode = JsonNode.Parse(GeoWriter.Write(head.Geom)); }
-            catch { geomNode = null; }
-            var feature = new JsonObject
-            {
-                ["type"] = "Feature",
-                ["geometry"] = geomNode,
-                ["properties"] = props,
-            };
-            features.Add(feature);
+            var known = allLayers.Select(l => l.Id).ToHashSet();
+            if (requestedLayerIds.Any(id => !known.Contains(id))) throw DomainException.BadRequest("یک یا چند لایه انتخاب‌شده یافت نشد", "layer_not_found");
+            var wanted = requestedLayerIds.ToHashSet();
+            layers = allLayers.Where(l => wanted.Contains(l.Id)).ToList();
         }
-        var collection = new JsonObject { ["type"] = "FeatureCollection", ["features"] = features };
-        var geojson = collection.ToJsonString();
+        var typeIds = layers.Select(l => l.TypeId).Distinct().ToList();
+        var types = typeIds.Count == 0
+            ? new Dictionary<Guid, CatalogEntityType>()
+            : await db.EntityTypes.AsNoTracking().Where(t => typeIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
+        var heads = typeIds.Count == 0
+            ? new List<FeatureHead>()
+            : await db.FeatureHeads.AsNoTracking()
+                .Where(h => h.AreaId != null && accessibleAreas.Contains(h.AreaId.Value) && typeIds.Contains(h.TypeId))
+                .OrderBy(h => h.BusinessCode).ThenBy(h => h.Id).ToListAsync(ct);
+        var byLayer = new Dictionary<Guid, List<FeatureHead>>();
+        foreach (var layer in layers)
+        {
+            var layerHeads = new List<FeatureHead>();
+            foreach (var head in heads)
+            {
+                if (head.TypeId != layer.TypeId) continue;
+                if (head.Geom is null || head.Geom.IsEmpty) continue;
+                if (geometryFilter is not null && !geometryFilter(head.Geom)) continue;
+                layerHeads.Add(head);
+            }
+            if (layerHeads.Count > 0) byLayer[layer.Id] = layerHeads;
+        }
+        return new ExportSelection(layers, byLayer, areas, types);
+    }
+
+    private static JsonObject? BuildFeature(FeatureHead head, CatalogLayer layer, CatalogEntityType? type, CatalogArea? area, bool includeLayerInfo)
+    {
+        if (head.Geom is null || head.Geom.IsEmpty) return null;
+        JsonObject attrs;
+        try { attrs = JsonNode.Parse(head.AttrsJson ?? "{}") as JsonObject ?? new JsonObject(); }
+        catch { attrs = new JsonObject(); }
+        var props = new JsonObject { ["business_code"] = head.BusinessCode };
+        if (includeLayerInfo)
+        {
+            props["layer_code"] = layer.Code;
+            props["layer_title"] = layer.Title;
+            if (type is not null)
+            {
+                props["type_code"] = type.Code;
+                props["type_title"] = type.Title;
+            }
+        }
+        if (area is not null)
+        {
+            props["area_code"] = area.Code;
+            props["area_title"] = area.Title;
+        }
+        props["state"] = head.State;
+        props["revision"] = head.Revision;
+        foreach (var kv in attrs)
+            if (!props.ContainsKey(kv.Key)) props[kv.Key] = kv.Value?.DeepClone();
+        JsonNode? geomNode;
+        try { geomNode = JsonNode.Parse(GeoWriter.Write(head.Geom)); }
+        catch { geomNode = null; }
+        if (geomNode is null) return null;
+        return new JsonObject
+        {
+            ["type"] = "Feature",
+            ["geometry"] = geomNode,
+            ["properties"] = props,
+        };
+    }
+
+    private static string BuildGeoJson(ExportSelection selection, IReadOnlyList<CatalogLayer> layers, bool includeLayerInfo)
+    {
+        var features = new JsonArray();
+        foreach (var layer in layers)
+        {
+            if (!selection.HeadsByLayer.TryGetValue(layer.Id, out var layerHeads)) continue;
+            selection.Types.TryGetValue(layer.TypeId, out var type);
+            foreach (var head in layerHeads)
+            {
+                var area = head.AreaId is Guid areaId && selection.Areas.TryGetValue(areaId, out var matched) ? matched : null;
+                var feature = BuildFeature(head, layer, type, area, includeLayerInfo);
+                if (feature is not null) features.Add(feature);
+            }
+        }
+        return new JsonObject { ["type"] = "FeatureCollection", ["features"] = features }.ToJsonString();
+    }
+
+    private static string SafeDatasetName(string value, string fallback)
+    {
+        var chars = value.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' ? c : '_').ToArray();
+        var name = new string(chars).Trim('_');
+        if (name.Length == 0) name = fallback;
+        return name.Length > 60 ? name[..60] : name;
+    }
+
+    /// <summary>
+    /// Writes the selected layers in the requested format. A single-layer export keeps the legacy one-file
+    /// layout; a multi-layer export writes one dataset layer per catalog layer (GDB), one shapefile per
+    /// layer inside the ZIP (shp) or a single mixed-geometry collection (geojson/kml/kmz).
+    /// </summary>
+    private static async Task<IResult> WriteExportAsync(
+        string baseName, string format, ExportSelection selection, IReadOnlyList<CatalogLayer> layers, bool includeLayerInfo, CancellationToken ct)
+    {
         var work = Path.Combine(Path.GetTempPath(), "webgis-export-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
         {
-            var source = Path.Combine(work, "features.geojson");
-            await File.WriteAllTextAsync(source, geojson, new UTF8Encoding(false), ct);
-            var layerName = layer.Code;
-            switch (fmt)
+            switch (format)
             {
                 case "geojson":
-                case "json":
-                    return Results.File(Encoding.UTF8.GetBytes(geojson), "application/geo+json; charset=utf-8", $"{layer.Code}.geojson");
-                case "kml":
                 {
-                    var output = Path.Combine(work, "output.kml");
-                    await RunOgr2OgrAsync(work, ["-f", "KML", output, source], ct);
-                    return Results.File(await File.ReadAllBytesAsync(output, ct), "application/vnd.google-earth.kml+xml", $"{layer.Code}.kml");
+                    var geojson = BuildGeoJson(selection, layers, includeLayerInfo);
+                    return Results.File(Encoding.UTF8.GetBytes(geojson), "application/geo+json; charset=utf-8", $"{baseName}.geojson");
                 }
+                case "kml":
                 case "kmz":
                 {
-                    var output = Path.Combine(work, "output.kmz");
-                    await RunOgr2OgrAsync(work, ["-f", "LIBKML", output, source], ct);
-                    return Results.File(await File.ReadAllBytesAsync(output, ct), "application/vnd.google-earth.kmz", $"{layer.Code}.kmz");
+                    var geojson = BuildGeoJson(selection, layers, includeLayerInfo);
+                    var source = Path.Combine(work, "features.geojson");
+                    await File.WriteAllTextAsync(source, geojson, new UTF8Encoding(false), ct);
+                    var mixed = layers.Select(l => selection.Types.TryGetValue(l.TypeId, out var t) ? t.GeometryKind : "Point").Distinct().Count() > 1;
+                    var output = Path.Combine(work, format == "kml" ? "output.kml" : "output.kmz");
+                    var args = new List<string> { "-f", format == "kml" ? "KML" : "LIBKML", output, source };
+                    if (mixed) { args.Add("-nlt"); args.Add("GEOMETRY"); }
+                    await RunOgr2OgrAsync(work, args, ct);
+                    var contentType = format == "kml" ? "application/vnd.google-earth.kml+xml" : "application/vnd.google-earth.kmz";
+                    return Results.File(await File.ReadAllBytesAsync(output, ct), contentType, $"{baseName}.{format}");
                 }
                 case "shp":
-                case "shapefile":
                 {
-                    var dir = Path.Combine(work, "shapefile");
-                    Directory.CreateDirectory(dir);
-                    await RunOgr2OgrAsync(work, ["-f", "ESRI Shapefile", dir, source, "-nln", layerName, "-lco", "ENCODING=UTF-8"], ct);
+                    var multiple = layers.Count > 1;
+                    var root = Path.Combine(work, "shapefiles");
+                    Directory.CreateDirectory(root);
+                    var index = 0;
+                    foreach (var layer in layers)
+                    {
+                        index++;
+                        var source = Path.Combine(work, $"layer-{index}.geojson");
+                        await File.WriteAllTextAsync(source, BuildGeoJson(selection, [layer], includeLayerInfo), new UTF8Encoding(false), ct);
+                        var dir = multiple ? Path.Combine(root, $"{index:00}_{SafeDatasetName(layer.Code, "layer")}") : root;
+                        Directory.CreateDirectory(dir);
+                        await RunOgr2OgrAsync(work, ["-f", "ESRI Shapefile", dir, source, "-nln", layer.Code, "-lco", "ENCODING=UTF-8"], ct);
+                    }
                     var zip = Path.Combine(work, "shapefile.zip");
-                    ZipFile.CreateFromDirectory(dir, zip, CompressionLevel.Fastest, includeBaseDirectory: false);
-                    return Results.File(await File.ReadAllBytesAsync(zip, ct), "application/zip", $"{layer.Code}_shp.zip");
+                    ZipFile.CreateFromDirectory(root, zip, CompressionLevel.Fastest, includeBaseDirectory: false);
+                    return Results.File(await File.ReadAllBytesAsync(zip, ct), "application/zip", $"{baseName}_shp.zip");
                 }
                 case "gdb":
                 {
-                    var gdb = Path.Combine(work, layerName + ".gdb");
-                    await RunOgr2OgrAsync(work, ["-f", "OpenFileGDB", gdb, source, "-nln", layerName], ct);
+                    var gdbName = SafeDatasetName(baseName, "network");
+                    var gdb = Path.Combine(work, gdbName + ".gdb");
+                    var index = 0;
+                    foreach (var layer in layers)
+                    {
+                        index++;
+                        var source = Path.Combine(work, $"layer-{index}.geojson");
+                        await File.WriteAllTextAsync(source, BuildGeoJson(selection, [layer], includeLayerInfo), new UTF8Encoding(false), ct);
+                        var args = index == 1
+                            ? new List<string> { "-f", "OpenFileGDB", gdb, source, "-nln", layer.Code }
+                            : new List<string> { "-f", "OpenFileGDB", "-update", gdb, source, "-nln", layer.Code };
+                        await RunOgr2OgrAsync(work, args, ct);
+                    }
                     var zip = Path.Combine(work, "gdb.zip");
                     ZipFile.CreateFromDirectory(gdb, zip, CompressionLevel.Fastest, includeBaseDirectory: true);
-                    return Results.File(await File.ReadAllBytesAsync(zip, ct), "application/zip", $"{layer.Code}_gdb.zip");
+                    return Results.File(await File.ReadAllBytesAsync(zip, ct), "application/zip", $"{baseName}_gdb.zip");
                 }
                 default:
                     throw DomainException.BadRequest("فرمت خروجی پشتیبانی نمی‌شود", "export_format_unsupported");
@@ -143,6 +268,84 @@ public static partial class DataExchangeModule
         {
             try { Directory.Delete(work, true); } catch { /* best-effort temp cleanup */ }
         }
+    }
+
+    private static Polygon ParseExportPolygon(JsonElement? element)
+    {
+        if (element is null || element.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            throw DomainException.BadRequest("هندسه پلیگون برای خروجی ارسال نشده است", "polygon_required");
+        Geometry geometry;
+        try { geometry = GeoReader.Read<Geometry>(element.Value.GetRawText()); }
+        catch { throw DomainException.BadRequest("هندسه پلیگون ارسالی معتبر نیست", "polygon_invalid"); }
+        var polygon = geometry switch
+        {
+            Polygon single => single,
+            MultiPolygon multi when multi.NumGeometries == 1 => (Polygon)multi.GetGeometryN(0),
+            _ => null
+        };
+        if (polygon is null) throw DomainException.BadRequest("فقط هندسه Polygon برای محدوده خروجی مجاز است", "polygon_invalid");
+        if (polygon.IsEmpty || polygon.Area <= 0) throw DomainException.BadRequest("پلیگون ارسالی خالی است", "polygon_empty");
+        if (!polygon.IsValid) throw DomainException.BadRequest("پلیگون ارسالی معتبر نیست", "polygon_invalid");
+        if (polygon.NumPoints > 20_000) throw DomainException.BadRequest("تعداد نقاط پلیگون بیش از حد مجاز است", "polygon_too_large");
+        foreach (var coordinate in polygon.Coordinates)
+            if (!double.IsFinite(coordinate.X) || !double.IsFinite(coordinate.Y) || coordinate.X is < -180 or > 180 || coordinate.Y is < -90 or > 90)
+                throw DomainException.BadRequest("مختصات پلیگون باید در محدوده WGS84 باشد (طول جغرافیایی ۱۸۰±، عرض جغرافیایی ۹۰±)", "polygon_invalid");
+        polygon.SRID = 4326;
+        return polygon;
+    }
+
+    private static async Task<IResult> ExportLayer(Guid layerId, string? format, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
+    {
+        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
+        var fmt = NormalizeExportFormat(format);
+        var layer = await db.Layers.AsNoTracking().FirstOrDefaultAsync(l => l.Id == layerId, ct) ?? throw DomainException.NotFound("لایه یافت نشد");
+        var selection = await SelectExportFeaturesAsync(db, authz, [layerId], null, ct);
+        if (selection.Total == 0) throw DomainException.Domain("برای این لایه در امور قابل دسترسی شما عارضه‌ای برای خروجی وجود ندارد", "empty_layer");
+        return await WriteExportAsync(layer.Code, fmt, selection, [layer], includeLayerInfo: false, ct);
+    }
+
+    private static async Task<IResult> ExportNetwork(string? format, string? layerIds, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
+    {
+        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
+        var fmt = NormalizeExportFormat(format);
+        var selection = await SelectExportFeaturesAsync(db, authz, ParseLayerIds(layerIds), null, ct);
+        if (selection.Total == 0) throw DomainException.Domain("هیچ تجهیزی برای خروجی در امور قابل دسترسی شما وجود ندارد", "empty_network");
+        var layers = selection.Layers.Where(l => selection.HeadsByLayer.ContainsKey(l.Id)).ToList();
+        return await WriteExportAsync("network", fmt, selection, layers, includeLayerInfo: true, ct);
+    }
+
+    private static async Task<IResult> ExportPolygon(PolygonExportRequest request, string? format, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
+    {
+        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
+        var fmt = NormalizeExportFormat(format ?? request.Format);
+        var polygon = ParseExportPolygon(request.Geometry);
+        var selection = await SelectExportFeaturesAsync(db, authz, request.LayerIds, polygon.Intersects, ct);
+        if (selection.Total == 0) throw DomainException.Domain("در محدوده ترسیم‌شده هیچ تجهیزی در امور قابل دسترسی شما یافت نشد", "empty_selection");
+        var layers = selection.Layers.Where(l => selection.HeadsByLayer.ContainsKey(l.Id)).ToList();
+        return await WriteExportAsync("network_selection", fmt, selection, layers, includeLayerInfo: true, ct);
+    }
+
+    private static async Task<IResult> PreviewPolygonExport(PolygonExportRequest request, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
+    {
+        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
+        var polygon = ParseExportPolygon(request.Geometry);
+        var selection = await SelectExportFeaturesAsync(db, authz, request.LayerIds, polygon.Intersects, ct);
+        var layers = selection.Layers
+            .Where(l => selection.HeadsByLayer.ContainsKey(l.Id))
+            .Select(l =>
+            {
+                selection.Types.TryGetValue(l.TypeId, out var type);
+                return new
+                {
+                    layerId = l.Id,
+                    layerCode = l.Code,
+                    layerTitle = l.Title,
+                    geometryKind = type?.GeometryKind ?? "Point",
+                    count = selection.HeadsByLayer[l.Id].Count,
+                };
+            })
+            .ToList();
+        return Results.Ok(new { total = layers.Sum(item => item.count), layers });
     }
 
     // ------------------------------------------------------------------ import

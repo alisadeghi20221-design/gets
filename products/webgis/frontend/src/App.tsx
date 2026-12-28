@@ -3,7 +3,7 @@ import { Avatar, Button, Card, Layout, Menu, Result, Spin, Tooltip } from 'antd'
 import type { MenuProps } from 'antd';
 import {
   AppstoreOutlined, BarChartOutlined, DesktopOutlined, EnvironmentOutlined, GlobalOutlined,
-  LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, PartitionOutlined, PictureOutlined, ProfileOutlined, SwapOutlined, UserOutlined,
+  LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, PictureOutlined, ProfileOutlined, SwapOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -19,7 +19,6 @@ import ProfilesPage from './pages/ProfilesPage';
 import ReportsPage from './pages/ReportsPage';
 import DashboardsPage from './pages/DashboardsPage';
 import DevicesPage from './pages/DevicesPage';
-import NetworkPage from './pages/NetworkPage';
 import DataTransferPage from './pages/DataTransferPage';
 import BasemapAdminPage from './pages/BasemapAdminPage';
 
@@ -132,7 +131,6 @@ function AppLayout() {
     if (permissions?.[PERM.MAP_PROFILES]) items.push({ key: '/app/profiles', icon: <ProfileOutlined />, label: t('nav.profiles') });
     if (permissions?.[PERM.ADMIN_LAYERS]) items.push({ key: '/app/basemaps', icon: <PictureOutlined />, label: 'مدیریت نقشه‌های پایه' });
     if (permissions?.[PERM.MAP_VIEW]) items.push({ key: '/app/data-transfer', icon: <SwapOutlined />, label: 'ورود و خروج داده' });
-    if (permissions?.[PERM.NETWORK_TRACE]) items.push({ key: '/app/network', icon: <PartitionOutlined />, label: t('nav.network') });
     if (permissions?.[PERM.REPORTS_RUN]) items.push({ key: '/app/reports', icon: <BarChartOutlined />, label: t('nav.reports') });
     if (permissions?.[PERM.DASHBOARDS_VIEW]) items.push({ key: '/app/dashboards', icon: <AppstoreOutlined />, label: t('nav.dashboards') });
     if (permissions?.[PERM.DEVICES_MANAGE]) items.push({ key: '/app/devices', icon: <DesktopOutlined />, label: t('nav.devices') });
@@ -240,7 +238,6 @@ export default function App() {
         <Route path="profiles" element={<RequirePerm perm={PERM.MAP_PROFILES}><ProfilesPage /></RequirePerm>} />
         <Route path="basemaps" element={<RequirePerm perm={PERM.ADMIN_LAYERS}><BasemapAdminPage /></RequirePerm>} />
         <Route path="data-transfer" element={<RequirePerm perm={PERM.MAP_VIEW}><DataTransferPage /></RequirePerm>} />
-        <Route path="network" element={<RequirePerm perm={PERM.NETWORK_TRACE}><NetworkPage /></RequirePerm>} />
         <Route path="reports" element={<RequirePerm perm={PERM.REPORTS_RUN}><ReportsPage /></RequirePerm>} />
         <Route path="dashboards" element={<RequirePerm perm={PERM.DASHBOARDS_VIEW}><DashboardsPage /></RequirePerm>} />
         <Route path="devices" element={<RequirePerm perm={PERM.DEVICES_MANAGE}><DevicesPage /></RequirePerm>} />

@@ -1,20 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Input, Select, Tag, message } from 'antd';
-import { CloudDownloadOutlined, CloudUploadOutlined, DatabaseOutlined, SwapOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Input, Segmented, Select, Tag, message } from 'antd';
+import { AimOutlined, CloudDownloadOutlined, CloudUploadOutlined, DatabaseOutlined, SwapOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { api, ApiError, CSRF_HEADER, ensureCsrf, getCookie } from '../api';
+import { api, ApiError, CSRF_HEADER, downloadApiFile, ensureCsrf, getCookie } from '../api';
 import type { AreaInfo, Catalog, Me } from '../types';
 import { PERM } from '../types';
 import { faNum, showApiError } from '../utils';
-
-const EXPORT_FORMATS = [
-  { value: 'kmz', label: 'KMZ — Google Earth فشرده' },
-  { value: 'kml', label: 'KML — Google Earth' },
-  { value: 'shp', label: 'Shapefile — ZIP (shp / shx / dbf / prj / cpg)' },
-  { value: 'gdb', label: 'File Geodatabase (GDB) — ZIP' },
-  { value: 'geojson', label: 'GeoJSON' },
-];
+import { EXPORT_FORMATS, exportFilename, type ExportFormat, type ExportScope } from '../exportLogic';
 
 type ImportResult = {
   layerId: string;
@@ -43,8 +36,9 @@ export default function DataTransferPage() {
   const areas = useMemo(() => areasQuery.data?.items ?? [], [areasQuery.data]);
   const canImport = !!meQuery.data?.permissions?.[PERM.FIELD_IMPORT];
 
+  const [exportScope, setExportScope] = useState<ExportScope>('layer');
   const [exportLayerId, setExportLayerId] = useState<string | undefined>(undefined);
-  const [exportFormat, setExportFormat] = useState('kmz');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('kmz');
   const [exporting, setExporting] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -65,29 +59,16 @@ export default function DataTransferPage() {
   const selectedExportLayer = layers.find((layer) => layer.id === exportLayerId);
 
   const downloadExport = async () => {
-    if (!exportLayerId || !selectedExportLayer) { message.warning('لایه موردنظر برای خروجی را انتخاب کنید'); return; }
+    if (exportScope === 'layer' && (!exportLayerId || !selectedExportLayer)) { message.warning('لایه موردنظر برای خروجی را انتخاب کنید'); return; }
     setExporting(true);
     try {
-      const response = await fetch(`/api/v1/export/layers/${exportLayerId}?format=${encodeURIComponent(exportFormat)}`, {
-        credentials: 'include', headers: { Accept: '*/*' },
-      });
-      if (!response.ok) {
-        let payload: any = null;
-        try { payload = await response.json(); } catch { /* binary/empty error */ }
-        throw new ApiError(response.status, payload?.code ?? 'export_failed', payload?.detail ?? payload?.title ?? 'خروجی‌گیری ناموفق بود');
-      }
-      const blob = await response.blob();
-      const disposition = response.headers.get('Content-Disposition') ?? '';
-      const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-      let filename = `${selectedExportLayer.code}.${exportFormat === 'shp' ? 'zip' : exportFormat === 'gdb' ? 'zip' : exportFormat}`;
-      if (match?.[1]) {
-        try { filename = decodeURIComponent(match[1]); } catch { filename = match[1]; }
-      }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url; link.download = filename;
-      document.body.appendChild(link); link.click(); link.remove();
-      URL.revokeObjectURL(url);
+      const filename = exportScope === 'network'
+        ? await downloadApiFile(`/api/v1/export/network?format=${encodeURIComponent(exportFormat)}`, {
+          fallbackFilename: exportFilename('network', exportFormat),
+        })
+        : await downloadApiFile(`/api/v1/export/layers/${exportLayerId}?format=${encodeURIComponent(exportFormat)}`, {
+          fallbackFilename: exportFilename(selectedExportLayer!.code, exportFormat),
+        });
       message.success(`فایل خروجی «${filename}» آماده شد`);
     } catch (error) { showApiError(error); } finally { setExporting(false); }
   };
@@ -134,7 +115,7 @@ export default function DataTransferPage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">ورود و خروج داده‌های مکانی</h1>
-          <p className="page-sub">انتقال داده‌ها بین WebGIS و فایل‌های GIS: خروجی لایه‌های موجود و ورود فایل‌های Shapefile، KML، KMZ، File Geodatabase (GDB) و MDB به‌صورت لایه جدید.</p>
+          <p className="page-sub">انتقال داده‌ها بین WebGIS و فایل‌های GIS: خروجی یک لایه، خروجی کل شبکه، خروجی تجهیزات داخل پلیگون ترسیم‌شده روی نقشه، و ورود فایل‌های Shapefile، KML، KMZ، File Geodatabase (GDB) و MDB به‌صورت لایه جدید.</p>
         </div>
         <Tag icon={<SwapOutlined />} color="cyan" className="data-transfer-badge">تبدیل با GDAL/OGR</Tag>
       </div>
@@ -142,25 +123,47 @@ export default function DataTransferPage() {
       <div className="data-transfer-grid">
         <Card className="page-card data-transfer-card" title={<span><CloudDownloadOutlined /> خروجی داده (Export)</span>}>
           <div className="form-field">
-            <label className="map-field-label" htmlFor="export-layer-select">لایه موردنظر</label>
-            <Select
-              id="export-layer-select" aria-label="انتخاب لایه برای خروجی" style={{ width: '100%' }} value={exportLayerId}
-              onChange={setExportLayerId} loading={catalogQuery.isLoading} placeholder="انتخاب لایه"
-              options={layers.map((layer) => ({ value: layer.id, label: `${layer.title} (${layer.code}) — ${geometryLabel(layer.geometryKind)}` }))}
+            <span className="map-field-label" id="export-scope-label">دامنه خروجی</span>
+            <Segmented
+              block aria-labelledby="export-scope-label" value={exportScope} onChange={(value) => setExportScope(value as ExportScope)}
+              options={[
+                { label: 'یک لایه', value: 'layer' },
+                { label: `کل شبکه (${faNum(layers.length)} لایه)`, value: 'network' },
+              ]}
             />
           </div>
+          {exportScope === 'layer' ? (
+            <div className="form-field">
+              <label className="map-field-label" htmlFor="export-layer-select">لایه موردنظر</label>
+              <Select
+                id="export-layer-select" aria-label="انتخاب لایه برای خروجی" style={{ width: '100%' }} value={exportLayerId}
+                onChange={setExportLayerId} loading={catalogQuery.isLoading} placeholder="انتخاب لایه"
+                options={layers.map((layer) => ({ value: layer.id, label: `${layer.title} (${layer.code}) — ${geometryLabel(layer.geometryKind)}` }))}
+              />
+            </div>
+          ) : (
+            <Alert
+              type="info" showIcon className="data-transfer-note"
+              title="همه تجهیزات همه لایه‌ها در یک خروجی"
+              description="همه تجهیزات منتشرشده همه لایه‌ها در امور قابل دسترسی شما در یک فایل گرفته می‌شوند. GeoJSON/KML/KMZ همه لایه‌ها را در یک فایل می‌آورند؛ GDB یک پایگاه‌داده چندلایه و Shapefile یک ZIP شامل یک Shapefile برای هر لایه است. ستون‌های layer_code، layer_title، type_code و type_title برای تفکیک لایه‌ها اضافه می‌شوند."
+            />
+          )}
           <div className="form-field">
             <label className="map-field-label" htmlFor="export-format-select">فرمت خروجی</label>
-            <Select id="export-format-select" aria-label="انتخاب فرمت خروجی" style={{ width: '100%' }} value={exportFormat} onChange={setExportFormat} options={EXPORT_FORMATS} />
+            <Select id="export-format-select" aria-label="انتخاب فرمت خروجی" style={{ width: '100%' }} value={exportFormat} onChange={(value) => setExportFormat(value as ExportFormat)} options={EXPORT_FORMATS} />
           </div>
           <Alert
             type="info" showIcon className="data-transfer-note"
             title="خروجی از داده‌های منتشرشده (reference) و فقط شامل تجهیزات امور قابل دسترسی شماست."
-            description="ویژگی‌ها با ستون‌های business_code، area_code، area_title، state، revision و همه فیلدهای Attrs خروجی گرفته می‌شوند. KML/KMZ/GeoJSON نام فیلدها را کامل نگه می‌دارند؛ Shapefile نام فیلدها را طبق استاندارد DBF به ۱۰ نویسه کوتاه می‌کند. خروجی MDB پشتیبانی نمی‌شود؛ برای خروجی از GDB یا Shapefile استفاده کنید."
+            description="ویژگی‌ها با ستون‌های business_code، area_code، area_title، state، revision و همه فیلدهای Attrs خروجی گرفته می‌شوند؛ در خروجی کل شبکه و محدوده ترسیمی ستون‌های layer_code، layer_title، type_code و type_title نیز اضافه می‌شوند. KML/KMZ/GeoJSON نام فیلدها را کامل نگه می‌دارند؛ Shapefile نام فیلدها را طبق استاندارد DBF به ۱۰ نویسه کوتاه می‌کند. خروجی MDB پشتیبانی نمی‌شود؛ برای خروجی از GDB یا Shapefile استفاده کنید."
           />
-          <Button type="primary" icon={<CloudDownloadOutlined />} loading={exporting} disabled={!selectedExportLayer} onClick={() => { void downloadExport(); }} block>
-            دانلود خروجی
+          <Button type="primary" icon={<CloudDownloadOutlined />} loading={exporting} disabled={exportScope === 'layer' && !selectedExportLayer} onClick={() => { void downloadExport(); }} block>
+            {exportScope === 'network' ? 'دانلود خروجی کل شبکه' : 'دانلود خروجی'}
           </Button>
+          <Button icon={<AimOutlined />} onClick={() => navigate('/app/map')} block>
+            رسم پلیگون روی نقشه و خروجی تجهیزات داخل آن
+          </Button>
+          <div className="soft-text data-transfer-file-hint">برای خروجی محدوده دلخواه، در صفحه نقشه دکمه «خروجی داده» را بزنید، «رسم پلیگون» را انتخاب کنید و پس از رسم محدوده، فرمت را انتخاب و فایل را دانلود کنید. خروجی محدوده شامل همه لایه‌ها و تجهیزات داخل (یا متقاطع با) پلیگون در امور قابل دسترسی شماست.</div>
         </Card>
 
         <Card className="page-card data-transfer-card" title={<span><CloudUploadOutlined /> ورود داده (Import)</span>}>

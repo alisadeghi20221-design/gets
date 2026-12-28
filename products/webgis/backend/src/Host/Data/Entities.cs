@@ -287,50 +287,6 @@ public sealed class DeviceRecord
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
-[Table("definitions", Schema = "network")]
-public sealed class NetworkDefinition
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Code { get; set; } = "";
-    public string Title { get; set; } = "";
-    public string Description { get; set; } = "";
-    public bool Enabled { get; set; } = true;
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-[Table("members", Schema = "network")]
-public sealed class NetworkMember
-{
-    public Guid FeatureId { get; set; }
-    public Guid NetworkId { get; set; }
-    public string Role { get; set; } = "None"; // Source | Sink | None (junction) | Edge
-    public bool Enabled { get; set; } = true;
-    public Guid? FromNodeFeatureId { get; set; }
-    public Guid? ToNodeFeatureId { get; set; }
-    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-[Table("flow_results", Schema = "network")]
-public sealed class NetworkFlowResult
-{
-    public Guid NetworkId { get; set; }
-    public long ReferenceRevision { get; set; }
-    public DateTime ComputedAtUtc { get; set; } = DateTime.UtcNow;
-    public string DirectionsJson { get; set; } = "{}";
-    public string? SourceFeatureIdsJson { get; set; }
-}
-
-[Table("build_results", Schema = "network")]
-public sealed class NetworkBuildResult
-{
-    public Guid NetworkId { get; set; }
-    public long ReferenceRevision { get; set; }
-    public DateTime BuiltAtUtc { get; set; } = DateTime.UtcNow;
-    public string GraphJson { get; set; } = "{}";
-    public string SourceTypeIdsJson { get; set; } = "[]";
-    public double SnapToleranceMeters { get; set; } = 150;
-}
-
 [Table("outbox_events", Schema = "integration")]
 public sealed class WebGisOutboxEvent
 {

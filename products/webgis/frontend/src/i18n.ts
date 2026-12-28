@@ -13,7 +13,6 @@ i18n.use(initReactI18next).init({
         nav: {
           map: 'نقشه',
           profiles: 'پروفایل‌های نقشه',
-          network: 'تحلیل شبکه',
           reports: 'گزارش‌ها',
           dashboards: 'داشبوردها',
           devices: 'دستگاه‌های سیار',

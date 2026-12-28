@@ -26,10 +26,6 @@ public sealed class WebGisDbContext(DbContextOptions<WebGisDbContext> options) :
     public DbSet<DashboardCategory> DashboardCategories => Set<DashboardCategory>();
     public DbSet<DashboardItem> Dashboards => Set<DashboardItem>();
     public DbSet<DeviceRecord> Devices => Set<DeviceRecord>();
-    public DbSet<NetworkDefinition> NetworkDefinitions => Set<NetworkDefinition>();
-    public DbSet<NetworkMember> NetworkMembers => Set<NetworkMember>();
-    public DbSet<NetworkFlowResult> NetworkFlowResults => Set<NetworkFlowResult>();
-    public DbSet<NetworkBuildResult> NetworkBuildResults => Set<NetworkBuildResult>();
     public DbSet<WebGisOutboxEvent> OutboxEvents => Set<WebGisOutboxEvent>();
     public DbSet<BasemapSource> BasemapSources => Set<BasemapSource>();
     public DbSet<BasemapRevision> BasemapRevisions => Set<BasemapRevision>();
@@ -228,21 +224,6 @@ public sealed class WebGisDbContext(DbContextOptions<WebGisDbContext> options) :
             e.Property(x => x.CredentialHash).HasMaxLength(128).IsRequired();
             e.HasIndex(x => x.HardwareId).IsUnique();
         });
-        b.Entity<NetworkDefinition>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.Property(x => x.Code).HasMaxLength(80).IsRequired();
-            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
-            e.HasIndex(x => x.Code).IsUnique();
-        });
-        b.Entity<NetworkMember>(e =>
-        {
-            e.HasKey(x => new { x.FeatureId, x.NetworkId });
-            e.HasOne<NetworkDefinition>().WithMany().HasForeignKey(x => x.NetworkId).OnDelete(DeleteBehavior.Cascade);
-            e.Property(x => x.Role).HasMaxLength(16);
-        });
-        b.Entity<NetworkFlowResult>(e => e.HasKey(x => x.NetworkId));
-        b.Entity<NetworkBuildResult>(e => e.HasKey(x => x.NetworkId));
         b.Entity<WebGisOutboxEvent>(e =>
         {
             e.HasKey(x => x.Id);

@@ -217,7 +217,7 @@ public static class WebGisAuthSetup
         "WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Basemaps", "WebGIS.Map.Print",
         "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete",
         "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Versioning.Post", "WebGIS.Templates.Execute", "WebGIS.Templates.Manage",
-        "WebGIS.Network.SetFlow", "WebGIS.Network.Trace", "WebGIS.Network.Manage", "WebGIS.Reports.Run", "WebGIS.Reports.Manage",
+        "WebGIS.Reports.Run", "WebGIS.Reports.Manage",
         "WebGIS.Dashboards.View", "WebGIS.Dashboards.Manage", "WebGIS.Administration.Layers", "WebGIS.Administration.SystemProfile",
         "WebGIS.Administration.Settings", "WebGIS.Devices.Manage", "WebGIS.Overlays.Manage", "WebGIS.Field.Review", "WebGIS.Field.Import",
         "WebGIS.Login"
