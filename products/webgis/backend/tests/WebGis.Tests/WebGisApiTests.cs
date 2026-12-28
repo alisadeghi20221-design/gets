@@ -335,71 +335,6 @@ public sealed partial class WebGisApiTests(WebGisApiFixture fixture) : IClassFix
     }
 
     [Fact]
-    public async Task Network_SetFlow_PropagatesFromSource_AndTraceModesUseActiveMembership()
-    {
-        var viewer = fixture.NewSession(TestUsers.Viewer);
-        var manager = fixture.NewSession(TestUsers.Admin);
-        var networks = await viewer.GetJsonAsync("/api/v1/networks");
-        Assert.Equal(HttpStatusCode.OK, networks.StatusCode);
-        var network = Assert.Single(networks.Json.GetProperty("items").EnumerateArray());
-        var networkId = network.GetProperty("id").GetGuid();
-        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { })).StatusCode);
-        var flow = await manager.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { });
-        Assert.Equal(HttpStatusCode.OK, flow.StatusCode);
-        var directions = flow.Json.GetProperty("directions").EnumerateArray().ToList();
-        Assert.Equal(3, directions.Count);
-        Assert.All(directions, d => Assert.Equal("WithDigitized", d.GetProperty("direction").GetString()));
-        Assert.Empty(flow.Json.GetProperty("diagnostics").EnumerateArray());
-
-        var features = await viewer.GetJsonAsync("/api/v1/features");
-        Guid IdOf(string code) => features.Json.GetProperty("features").EnumerateArray().First(f => f.GetProperty("properties").GetProperty("businessCode").GetString() == code).GetProperty("id").GetGuid();
-        var connected = await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/trace", new { mode = "Connected", fromFeatureId = IdOf("T-001") });
-        Assert.Equal(HttpStatusCode.OK, connected.StatusCode);
-        var connectedCodes = connected.Json.GetProperty("elements").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
-        Assert.Contains(IdOf("L-003"), connectedCodes);
-        Assert.Contains(IdOf("T-004"), connectedCodes);
-        var path = await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/trace", new { mode = "Path", fromFeatureId = IdOf("T-001"), toFeatureId = IdOf("T-003") });
-        Assert.Equal(HttpStatusCode.OK, path.StatusCode);
-        var pathCodes = path.Json.GetProperty("elements").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
-        Assert.Contains(IdOf("L-002"), pathCodes);
-        Assert.DoesNotContain(IdOf("L-003"), pathCodes);
-        var downstream = await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/trace", new { mode = "Downstream", fromFeatureId = IdOf("T-002") });
-        Assert.Equal(HttpStatusCode.OK, downstream.StatusCode);
-        var downstreamIds = downstream.Json.GetProperty("elements").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
-        Assert.True(downstream.Json.GetProperty("flowUsed").GetBoolean());
-        Assert.Contains(IdOf("T-004"), downstreamIds);
-        Assert.DoesNotContain(IdOf("T-001"), downstreamIds);
-        Assert.DoesNotContain(IdOf("L-001"), downstreamIds);
-        var upstream = await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/trace", new { mode = "Upstream", fromFeatureId = IdOf("T-003") });
-        var upstreamIds = upstream.Json.GetProperty("elements").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
-        Assert.Contains(IdOf("T-001"), upstreamIds);
-        Assert.DoesNotContain(IdOf("T-004"), upstreamIds);
-        var notMember = await viewer.PostJsonAsync($"/api/v1/networks/{networkId}/trace", new { mode = "Connected", fromFeatureId = IdOf("S-001") });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, notMember.StatusCode);
-
-        // A user-selected source changes the flow direction across the network; the last result is persisted for later display.
-        var reversedFlow = await manager.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { sourceFeatureIds = new[] { IdOf("T-004") } });
-        Assert.Equal(HttpStatusCode.OK, reversedFlow.StatusCode);
-        Assert.All(reversedFlow.Json.GetProperty("directions").EnumerateArray(), d => Assert.Equal("AgainstDigitized", d.GetProperty("direction").GetString()));
-        Assert.Contains(IdOf("T-004"), reversedFlow.Json.GetProperty("sourceFeatureIds").EnumerateArray().Select(x => x.GetGuid()));
-        var lastFlow = await viewer.GetJsonAsync($"/api/v1/networks/{networkId}/flow");
-        Assert.Equal(HttpStatusCode.OK, lastFlow.StatusCode);
-        Assert.All(lastFlow.Json.GetProperty("directions").EnumerateArray(), d => Assert.Equal("AgainstDigitized", d.GetProperty("direction").GetString()));
-        Assert.Contains(IdOf("T-004"), lastFlow.Json.GetProperty("sourceFeatureIds").EnumerateArray().Select(x => x.GetGuid()));
-        Assert.False(lastFlow.Json.GetProperty("stale").GetBoolean());
-        var listed = await viewer.GetJsonAsync("/api/v1/networks");
-        var listedNetwork = listed.Json.GetProperty("items").EnumerateArray().First();
-        Assert.Contains(IdOf("T-004"), listedNetwork.GetProperty("flowSourceIds").EnumerateArray().Select(x => x.GetGuid()));
-        var lineAsSource = await manager.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { sourceFeatureIds = new[] { IdOf("L-001") } });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, lineAsSource.StatusCode);
-        Assert.Equal("source_not_in_network", lineAsSource.Json.GetProperty("code").GetString());
-        var restoreFlow = await manager.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { });
-        Assert.Equal(HttpStatusCode.OK, restoreFlow.StatusCode);
-        Assert.All(restoreFlow.Json.GetProperty("directions").EnumerateArray(), d => Assert.Equal("WithDigitized", d.GetProperty("direction").GetString()));
-        Assert.Contains(IdOf("T-001"), restoreFlow.Json.GetProperty("sourceFeatureIds").EnumerateArray().Select(x => x.GetGuid()));
-    }
-
-    [Fact]
     public async Task Integration_Webhook_RequiresValidSignature_AndRevokesSession()
     {
         var temp = fixture.NewSession(TestUsers.Temp);
@@ -578,11 +513,7 @@ public sealed partial class WebGisApiTests(WebGisApiFixture fixture) : IClassFix
         Guid IdOf(List<JsonElement> features, string code) => features.First(f => f.GetProperty("properties").GetProperty("businessCode").GetString() == code).GetProperty("id").GetGuid();
         var t1 = IdOf(allFeatures, "T-001");
         var t2 = IdOf(allFeatures, "T-002");
-        var t3 = IdOf(allFeatures, "T-003");
         var t4 = IdOf(allFeatures, "T-004");
-        var l1 = IdOf(allFeatures, "L-001");
-        var l2 = IdOf(allFeatures, "L-002");
-        var l3 = IdOf(allFeatures, "L-003");
         var s1 = IdOf(allFeatures, "S-001");
         Assert.Equal(HttpStatusCode.NotFound, (await limited.GetJsonAsync($"/api/v1/features/{t1}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await limited.GetJsonAsync($"/api/v1/features/{s1}")).StatusCode);
@@ -608,22 +539,6 @@ public sealed partial class WebGisApiTests(WebGisApiFixture fixture) : IClassFix
         var adminLayer = await admin.PostJsonAsync("/api/v1/reports/layer/execute", new { parameters = new { entityTypeCode = "tower", fieldKey = "voltage_kv" } });
         var adminLayerCount = adminLayer.Json.GetProperty("rows").EnumerateArray().Sum(r => r.GetProperty("count").GetInt32());
         Assert.True(limitedLayerCount < adminLayerCount);
-
-        // Network members, flow response and trace are area-scoped too.
-        var limitedNetworks = (await limited.GetJsonAsync("/api/v1/networks")).Json.GetProperty("items").EnumerateArray().ToList();
-        var limitedNetwork = Assert.Single(limitedNetworks);
-        var visibleMemberIds = limitedNetwork.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("featureId").GetGuid()).ToHashSet();
-        Assert.Equal(new HashSet<Guid> { t2, t3, l2 }, visibleMemberIds);
-        Assert.Equal(3, limitedNetwork.GetProperty("memberCount").GetInt32());
-        var limitedTrace = await limited.PostJsonAsync($"/api/v1/networks/{limitedNetwork.GetProperty("id").GetGuid()}/trace", new { mode = "Connected", fromFeatureId = t2 });
-        Assert.Equal(HttpStatusCode.OK, limitedTrace.StatusCode);
-        var traceElements = limitedTrace.Json.GetProperty("elements").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
-        Assert.Equal(new HashSet<Guid> { t2, t3, l2 }, traceElements);
-        Assert.DoesNotContain(t1, traceElements); Assert.DoesNotContain(t4, traceElements); Assert.DoesNotContain(l1, traceElements); Assert.DoesNotContain(l3, traceElements);
-        var hiddenStart = await limited.PostJsonAsync($"/api/v1/networks/{limitedNetwork.GetProperty("id").GetGuid()}/trace", new { mode = "Connected", fromFeatureId = t1 });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, hiddenStart.StatusCode);
-        var adminNetwork = (await admin.GetJsonAsync("/api/v1/networks")).Json.GetProperty("items").EnumerateArray().First();
-        Assert.True(adminNetwork.GetProperty("members").GetArrayLength() >= 7);
 
         // Writes: the limited editor cannot create/update/delete equipment in a hidden امور, while an accessible area succeeds.
         var branchId = await limited.CreateBranchAsync("محدوده مجاز");
@@ -800,119 +715,157 @@ public sealed partial class WebGisApiTests(WebGisApiFixture fixture) : IClassFix
     }
 
     [Fact]
-    public async Task GeometricNetwork_BuildsJunctionsFromSourceEquipment_AndScopesFlow()
+    public async Task DataExchange_WholeNetworkExport_IncludesEveryLayer_AndRespectsAreaScope()
     {
         var admin = fixture.NewSession(TestUsers.Admin);
         var limited = fixture.NewSession(TestUsers.Limited);
         var catalog = (await admin.GetJsonAsync("/api/v1/catalog")).Json;
-        var types = catalog.GetProperty("entityTypes").EnumerateArray().ToList();
-        Guid TypeId(string code) => types.First(t => t.GetProperty("code").GetString() == code).GetProperty("id").GetGuid();
-        var substationTypeId = TypeId("substation");
-        var towerTypeId = TypeId("tower");
-        var lineTypeId = TypeId("line");
-        var features = (await admin.GetJsonAsync("/api/v1/features")).Json.GetProperty("features").EnumerateArray().ToList();
-        Guid FeatureId(string code) => features.First(f => f.GetProperty("properties").GetProperty("businessCode").GetString() == code).GetProperty("id").GetGuid();
-        var networkId = (await admin.GetJsonAsync("/api/v1/networks")).Json.GetProperty("items").EnumerateArray().First().GetProperty("id").GetGuid();
+        var towersId = catalog.GetProperty("layers").EnumerateArray().First(l => l.GetProperty("code").GetString() == "towers").GetProperty("id").GetGuid();
 
-        // Building a shared network definition requires WebGIS.Network.Manage.
-        Assert.Equal(HttpStatusCode.Forbidden, (await limited.PostJsonAsync($"/api/v1/networks/{networkId}/build", new { sourceTypeIds = new[] { substationTypeId } })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostJsonAsync($"/api/v1/networks/{networkId}/build", new { sourceTypeIds = new[] { lineTypeId } })).StatusCode);
+        static List<string> Keys(JsonElement features) => features.EnumerateArray()
+            .Select(f => $"{f.GetProperty("properties").GetProperty("layer_code").GetString()}|{f.GetProperty("properties").GetProperty("business_code").GetString()}")
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        static List<string> FeatureKeys(JsonElement features) => features.EnumerateArray()
+            .Select(f => $"{f.GetProperty("properties").GetProperty("layerCode").GetString()}|{f.GetProperty("properties").GetProperty("businessCode").GetString()}")
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        var built = await admin.PostJsonAsync($"/api/v1/networks/{networkId}/build", new { sourceTypeIds = new[] { substationTypeId }, snapToleranceMeters = 100.0 });
-        Assert.Equal(HttpStatusCode.OK, built.StatusCode);
-        var towerCount = features.Count(f => f.GetProperty("properties").GetProperty("typeCode").GetString() == "tower");
-        var lineCount = features.Count(f => f.GetProperty("properties").GetProperty("typeCode").GetString() == "line");
-        var substationCount = features.Count(f => f.GetProperty("properties").GetProperty("typeCode").GetString() == "substation");
-        Assert.True(towerCount >= 25, $"expanded seed should contain at least 25 towers, got {towerCount}");
-        Assert.True(substationCount >= 6, $"expanded seed should contain at least 6 substations, got {substationCount}");
-        Assert.Equal(substationCount, built.Json.GetProperty("sourceCount").GetInt32());
-        var junctionList = built.Json.GetProperty("junctions").EnumerateArray().ToList();
-        var edgeList = built.Json.GetProperty("edges").EnumerateArray().ToList();
-        var sourceList = built.Json.GetProperty("sources").EnumerateArray().ToList();
-        Assert.Equal(towerCount, junctionList.Count);
-        Assert.Equal(lineCount, edgeList.Count);
-        Assert.Equal(substationCount, sourceList.Count);
-        var source = sourceList.First(s => s.GetProperty("businessCode").GetString() == "S-001");
-        Assert.Equal("Polygon", source.GetProperty("geometryKind").GetString());
-        Assert.Equal(substationTypeId, built.Json.GetProperty("sourceTypeIds").EnumerateArray().Single().GetGuid());
-        var sourceJunctionId = source.GetProperty("junctionId").GetString();
-        var sourceJunction = junctionList.First(j => j.GetProperty("id").GetString() == sourceJunctionId);
-        Assert.Equal("T-001", sourceJunction.GetProperty("code").GetString());
-        Assert.Equal("equipment", sourceJunction.GetProperty("kind").GetString());
-        var junctionCodes = junctionList.Select(j => j.GetProperty("code").GetString()).ToHashSet();
-        foreach (var code in new[] { "T-001", "T-002", "T-003", "T-004", "T-101", "T-112", "T-116", "T-121" }) Assert.Contains(code, junctionCodes);
-        var sourceCodes = sourceList.Select(j => j.GetProperty("businessCode").GetString()).ToHashSet();
-        foreach (var code in new[] { "S-001", "S-002", "S-003", "S-004", "S-005", "S-006" }) Assert.Contains(code, sourceCodes);
-        var edgeCodes = edgeList.Select(e => e.GetProperty("businessCode").GetString()).ToHashSet();
-        foreach (var code in new[] { "L-001", "L-002", "L-003", "L-113", "L-130", "L-139" }) Assert.Contains(code, edgeCodes);
-        Assert.All(sourceList, s => Assert.Equal("Polygon", s.GetProperty("geometryKind").GetString()));
-        // Every tower should be a junction attached to at least one edge, and every line maps to a junction pair.
-        Assert.All(junctionList, j => Assert.True(j.GetProperty("degree").GetInt32() >= 1, $"junction {j.GetProperty("code").GetString()} should have at least one edge"));
-        Assert.All(edgeList, e => Assert.NotEqual(e.GetProperty("fromJunctionId").GetString(), e.GetProperty("toJunctionId").GetString()));
-        var edgeL1 = edgeList.First(e => e.GetProperty("businessCode").GetString() == "L-001");
-        Assert.Equal(junctionList.First(j => j.GetProperty("code").GetString() == "T-001").GetProperty("id").GetString(), edgeL1.GetProperty("fromJunctionId").GetString());
-        Assert.Equal(junctionList.First(j => j.GetProperty("code").GetString() == "T-002").GetProperty("id").GetString(), edgeL1.GetProperty("toJunctionId").GetString());
+        var adminFeatures = (await admin.GetJsonAsync("/api/v1/features")).Json.GetProperty("features");
+        var raw = await admin.SendRawAsync(HttpMethod.Get, "/api/v1/export/network?format=geojson");
+        Assert.Equal(HttpStatusCode.OK, raw.StatusCode);
+        Assert.Contains("geo+json", raw.Content.Headers.ContentType!.ToString());
+        using var doc = JsonDocument.Parse(await raw.Content.ReadAsStringAsync());
+        var features = doc.RootElement.GetProperty("features");
+        Assert.Equal("FeatureCollection", doc.RootElement.GetProperty("type").GetString());
+        Assert.Equal(FeatureKeys(adminFeatures), Keys(features));
+        var layerCodes = features.EnumerateArray()
+            .Select(f => f.GetProperty("properties").GetProperty("layer_code").GetString()).ToHashSet();
+        Assert.Contains("towers", layerCodes);
+        Assert.Contains("lines", layerCodes);
+        Assert.Contains("substations", layerCodes);
+        Assert.Contains("transformers", layerCodes);
+        Assert.Contains(features.EnumerateArray(), f => f.GetProperty("geometry").GetProperty("type").GetString() == "Point");
+        Assert.Contains(features.EnumerateArray(), f => f.GetProperty("geometry").GetProperty("type").GetString() == "LineString");
+        Assert.Contains(features.EnumerateArray(), f => f.GetProperty("geometry").GetProperty("type").GetString() == "Polygon");
+        var tower = features.EnumerateArray().First(f => f.GetProperty("properties").GetProperty("business_code").GetString() == "T-002");
+        var towerProps = tower.GetProperty("properties");
+        Assert.Equal("towers", towerProps.GetProperty("layer_code").GetString());
+        Assert.Equal("tower", towerProps.GetProperty("type_code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(towerProps.GetProperty("layer_title").GetString()));
+        Assert.True(towerProps.TryGetProperty("height_m", out _));
+        Assert.Equal("AM-01", towerProps.GetProperty("area_code").GetString());
 
-        var flow = await admin.GetJsonAsync($"/api/v1/networks/{networkId}/flow");
-        Assert.Equal(HttpStatusCode.OK, flow.StatusCode);
-        Assert.Equal(lineCount, flow.Json.GetProperty("directions").GetArrayLength());
-        var flowByEdge = flow.Json.GetProperty("directions").EnumerateArray().ToDictionary(d => d.GetProperty("featureId").GetGuid(), d => d.GetProperty("direction").GetString());
-        Assert.Equal("WithDigitized", flowByEdge[FeatureId("L-001")]);
-        var directionValues = flowByEdge.Values.Distinct().ToList();
-        Assert.Contains("WithDigitized", directionValues);
-        Assert.Contains("AgainstDigitized", directionValues);
-        Assert.Contains("Indeterminate", directionValues);
-        var sourceIdsFromFlow = flow.Json.GetProperty("sourceFeatureIds").EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
-        Assert.Equal(substationCount, sourceIdsFromFlow.Count);
-        Assert.Contains(FeatureId("S-001"), sourceIdsFromFlow);
-        Assert.Contains(FeatureId("S-003"), sourceIdsFromFlow);
-        var listed = (await admin.GetJsonAsync("/api/v1/networks")).Json.GetProperty("items").EnumerateArray().First();
-        Assert.Equal(lineCount, listed.GetProperty("build").GetProperty("edgeCount").GetInt32());
-        Assert.Equal(towerCount, listed.GetProperty("build").GetProperty("junctionCount").GetInt32());
-        Assert.False(listed.GetProperty("build").GetProperty("stale").GetBoolean());
-        Assert.Contains(FeatureId("S-001"), listed.GetProperty("flowSourceIds").EnumerateArray().Select(x => x.GetGuid()));
+        // The same export for a user limited to AM-01 contains only AM-01 features.
+        var limitedFeatures = (await limited.GetJsonAsync("/api/v1/features")).Json.GetProperty("features");
+        var limitedRaw = await limited.SendRawAsync(HttpMethod.Get, "/api/v1/export/network?format=geojson");
+        Assert.Equal(HttpStatusCode.OK, limitedRaw.StatusCode);
+        using var limitedDoc = JsonDocument.Parse(await limitedRaw.Content.ReadAsStringAsync());
+        var limitedExported = limitedDoc.RootElement.GetProperty("features");
+        Assert.Equal(FeatureKeys(limitedFeatures), Keys(limitedExported));
+        Assert.NotEmpty(limitedExported.EnumerateArray());
+        Assert.All(limitedExported.EnumerateArray(), f => Assert.Equal("AM-01", f.GetProperty("properties").GetProperty("area_code").GetString()));
+        Assert.True(limitedExported.GetArrayLength() < features.GetArrayLength());
+        var limitedCodes = limitedExported.EnumerateArray().Select(f => f.GetProperty("properties").GetProperty("business_code").GetString()).ToHashSet();
+        Assert.DoesNotContain("T-001", limitedCodes);
+        Assert.DoesNotContain("T-004", limitedCodes);
+        Assert.Contains("T-002", limitedCodes);
 
-        // Area-scoped viewer sees only accessible junctions/edges of the built graph.
-        var limitedNetworks = (await limited.GetJsonAsync("/api/v1/networks")).Json.GetProperty("items").EnumerateArray().First();
-        var limitedBuild = limitedNetworks.GetProperty("build");
-        var limitedJunctionCodes = limitedBuild.GetProperty("junctions").EnumerateArray().Select(j => j.GetProperty("code").GetString()).ToHashSet();
-        Assert.Contains("T-002", limitedJunctionCodes);
-        Assert.Contains("T-003", limitedJunctionCodes);
-        Assert.Contains("T-112", limitedJunctionCodes);
-        Assert.DoesNotContain("T-001", limitedJunctionCodes);
-        Assert.DoesNotContain("T-004", limitedJunctionCodes);
-        Assert.DoesNotContain("T-101", limitedJunctionCodes);
-        Assert.DoesNotContain("T-121", limitedJunctionCodes);
-        var limitedEdgeCodes = limitedBuild.GetProperty("edges").EnumerateArray().Select(e => e.GetProperty("businessCode").GetString()).ToHashSet();
-        Assert.Contains("L-002", limitedEdgeCodes);
-        Assert.Contains("L-113", limitedEdgeCodes);
-        Assert.DoesNotContain("L-001", limitedEdgeCodes);
-        Assert.DoesNotContain("L-003", limitedEdgeCodes);
-        var limitedSourceCodes = limitedBuild.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("businessCode").GetString()).ToHashSet();
-        Assert.Equal(new[] { "S-003", "S-004" }, limitedSourceCodes.OrderBy(x => x).ToArray());
-        var limitedFlow = await limited.GetJsonAsync($"/api/v1/networks/{networkId}/flow");
-        Assert.Equal(HttpStatusCode.OK, limitedFlow.StatusCode);
-        var limitedDirectionIds = limitedFlow.Json.GetProperty("directions").EnumerateArray().Select(d => d.GetProperty("featureId").GetGuid()).ToHashSet();
-        Assert.Contains(FeatureId("L-002"), limitedDirectionIds);
-        Assert.Contains(FeatureId("L-113"), limitedDirectionIds);
-        Assert.DoesNotContain(FeatureId("L-001"), limitedDirectionIds);
-        Assert.DoesNotContain(FeatureId("L-130"), limitedDirectionIds);
-        var limitedFlowSources = limitedFlow.Json.GetProperty("sourceFeatureIds").EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
-        Assert.Equal(new[] { FeatureId("S-003"), FeatureId("S-004") }.OrderBy(x => x).ToArray(), limitedFlowSources.OrderBy(x => x).ToArray());
+        // Optional layerIds narrows the whole-network export to the selected layers.
+        var towersOnly = await admin.GetJsonAsync($"/api/v1/export/network?format=geojson&layerIds={towersId}");
+        Assert.Equal(HttpStatusCode.OK, towersOnly.StatusCode);
+        var towersOnlyFeatures = towersOnly.Json.GetProperty("features").EnumerateArray().ToList();
+        Assert.NotEmpty(towersOnlyFeatures);
+        Assert.All(towersOnlyFeatures, f => Assert.Equal("towers", f.GetProperty("properties").GetProperty("layer_code").GetString()));
+        var expectedTowerCount = adminFeatures.EnumerateArray().Count(f => f.GetProperty("properties").GetProperty("layerCode").GetString() == "towers");
+        Assert.Equal(expectedTowerCount, towersOnlyFeatures.Count);
 
-        // Choosing a different source equipment type rebuilds the sources and flow.
-        var towerBuilt = await admin.PostJsonAsync($"/api/v1/networks/{networkId}/build", new { sourceTypeIds = new[] { towerTypeId }, snapToleranceMeters = 50.0 });
-        Assert.Equal(HttpStatusCode.OK, towerBuilt.StatusCode);
-        Assert.Equal(towerCount, towerBuilt.Json.GetProperty("sourceCount").GetInt32());
-        var towerFlow = await admin.GetJsonAsync($"/api/v1/networks/{networkId}/flow");
-        Assert.All(towerFlow.Json.GetProperty("directions").EnumerateArray(), d => Assert.Equal("Indeterminate", d.GetProperty("direction").GetString()));
-        Assert.Equal(towerCount, towerFlow.Json.GetProperty("sourceFeatureIds").GetArrayLength());
-        var restored = await admin.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { });
-        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetJsonAsync("/api/v1/export/network?format=mdb")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetJsonAsync($"/api/v1/export/network?format=geojson&layerIds={Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetJsonAsync("/api/v1/export/network?format=geojson&layerIds=not-a-guid")).StatusCode);
+    }
 
-        // Leave the shared test database without a built snapshot so legacy network tests stay independent of test order.
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteJsonAsync($"/api/v1/networks/{networkId}/build")).StatusCode);
-        await admin.PostJsonAsync($"/api/v1/networks/{networkId}/set-flow", new { });
+    [Fact]
+    public async Task DataExchange_PolygonExport_PreviewsAndExportsOnlyFeaturesInDrawnPolygon()
+    {
+        var admin = fixture.NewSession(TestUsers.Admin);
+        var limited = fixture.NewSession(TestUsers.Limited);
+        var small = Polygon((51.39, 35.70), (51.41, 35.70), (51.41, 35.72), (51.39, 35.72));
+
+        var preview = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = small });
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var total = preview.Json.GetProperty("total").GetInt32();
+        Assert.True(total >= 2, $"polygon preview should find the tower and the lines around it, got {total}");
+        var previewLayers = preview.Json.GetProperty("layers").EnumerateArray().ToList();
+        Assert.Equal(total, previewLayers.Sum(l => l.GetProperty("count").GetInt32()));
+        var towerPreview = previewLayers.First(l => l.GetProperty("layerCode").GetString() == "towers");
+        Assert.Equal(1, towerPreview.GetProperty("count").GetInt32()); // only T-002 is inside this box
+        Assert.Contains(previewLayers, l => l.GetProperty("layerCode").GetString() == "lines");
+        Assert.DoesNotContain(previewLayers, l => l.GetProperty("layerCode").GetString() == "substations");
+        Assert.DoesNotContain(previewLayers, l => l.GetProperty("layerCode").GetString() == "transformers");
+
+        var export = await admin.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = small });
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
+        var features = export.Json.GetProperty("features").EnumerateArray().ToList();
+        Assert.Equal(total, features.Count);
+        var codes = features.Select(f => f.GetProperty("properties").GetProperty("business_code").GetString()).ToHashSet();
+        Assert.Contains("T-002", codes);
+        Assert.DoesNotContain("T-001", codes);
+        Assert.DoesNotContain("T-003", codes);
+        Assert.All(features, f => Assert.True(f.GetProperty("properties").TryGetProperty("layer_code", out _)));
+        Assert.Contains(features, f => f.GetProperty("geometry").GetProperty("type").GetString() == "LineString");
+
+        // A bigger polygon spans all three areas: the export still only contains the caller's areas.
+        var big = Polygon((51.30, 35.64), (51.55, 35.64), (51.55, 35.76), (51.30, 35.76));
+        var limitedExport = await limited.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = big });
+        Assert.Equal(HttpStatusCode.OK, limitedExport.StatusCode);
+        var limitedFeatures = limitedExport.Json.GetProperty("features").EnumerateArray().ToList();
+        Assert.NotEmpty(limitedFeatures);
+        Assert.All(limitedFeatures, f => Assert.Equal("AM-01", f.GetProperty("properties").GetProperty("area_code").GetString()));
+        var limitedCodes = limitedFeatures.Select(f => f.GetProperty("properties").GetProperty("business_code").GetString()).ToHashSet();
+        Assert.Contains("T-002", limitedCodes);
+        Assert.DoesNotContain("T-001", limitedCodes);
+        Assert.DoesNotContain("T-004", limitedCodes);
+        var adminBig = await admin.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = big });
+        Assert.Equal(HttpStatusCode.OK, adminBig.StatusCode);
+        Assert.True(adminBig.Json.GetProperty("features").GetArrayLength() > limitedFeatures.Count);
+        var limitedPreview = await limited.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = big });
+        Assert.Equal(HttpStatusCode.OK, limitedPreview.StatusCode);
+        Assert.Equal(limitedFeatures.Count, limitedPreview.Json.GetProperty("total").GetInt32());
+
+        // A polygon that contains no equipment previews zero and refuses the export with 422.
+        var far = Polygon((52.0, 36.0), (52.1, 36.0), (52.1, 36.1), (52.0, 36.1));
+        var emptyPreview = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = far });
+        Assert.Equal(HttpStatusCode.OK, emptyPreview.StatusCode);
+        Assert.Equal(0, emptyPreview.Json.GetProperty("total").GetInt32());
+        Assert.Empty(emptyPreview.Json.GetProperty("layers").EnumerateArray());
+        var emptyExport = await admin.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = far });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, emptyExport.StatusCode);
+        Assert.Equal("empty_selection", emptyExport.Json.GetProperty("code").GetString());
+
+        // Only a valid polygon is accepted.
+        var pointPreview = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = Point(51.40, 35.71) });
+        Assert.Equal(HttpStatusCode.BadRequest, pointPreview.StatusCode);
+        var bowTie = Polygon((51.39, 35.70), (51.41, 35.72), (51.41, 35.70), (51.39, 35.72));
+        var invalidPreview = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = bowTie });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPreview.StatusCode);
+        var missingGeometry = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, missingGeometry.StatusCode);
+        var outOfRange = Polygon((190, 35.70), (191, 35.70), (191, 35.72), (190, 35.72));
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = outOfRange })).StatusCode);
+
+        // layerIds narrows the preview and the export; unknown layers and unsupported formats are rejected.
+        var catalog = (await admin.GetJsonAsync("/api/v1/catalog")).Json;
+        var towersId = catalog.GetProperty("layers").EnumerateArray().First(l => l.GetProperty("code").GetString() == "towers").GetProperty("id").GetGuid();
+        var onlyTowersPreview = await admin.PostJsonAsync("/api/v1/export/polygon/preview", new { geometry = small, layerIds = new[] { towersId } });
+        Assert.Equal(HttpStatusCode.OK, onlyTowersPreview.StatusCode);
+        Assert.Equal(1, onlyTowersPreview.Json.GetProperty("total").GetInt32());
+        Assert.Equal("towers", onlyTowersPreview.Json.GetProperty("layers").EnumerateArray().Single().GetProperty("layerCode").GetString());
+        var onlyTowersExport = await admin.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = small, layerIds = new[] { towersId } });
+        Assert.Equal(HttpStatusCode.OK, onlyTowersExport.StatusCode);
+        var onlyTowersFeatures = onlyTowersExport.Json.GetProperty("features").EnumerateArray().ToList();
+        Assert.Single(onlyTowersFeatures);
+        Assert.Equal("T-002", onlyTowersFeatures[0].GetProperty("properties").GetProperty("business_code").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostJsonAsync("/api/v1/export/polygon?format=mdb", new { geometry = small })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostJsonAsync("/api/v1/export/polygon?format=geojson", new { geometry = small, layerIds = new[] { Guid.NewGuid() } })).StatusCode);
     }
 
     [Fact]

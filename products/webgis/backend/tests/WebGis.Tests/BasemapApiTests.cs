@@ -160,7 +160,9 @@ public sealed partial class WebGisApiTests
         Assert.DoesNotContain(fixture.Upstream.BaseUrl, raw);
         Assert.DoesNotContain("local-fixture", raw);
         Assert.DoesNotContain(BasemapSyntheticUpstream.FixtureToken, raw);
-        Assert.DoesNotContain("http", raw, StringComparison.OrdinalIgnoreCase);
+        // The EOX attribution includes its public attribution URL; no upstream tile URL may leak.
+        var catalogWithoutAttributionLinks = raw.Replace("https://cloudless.eox.at", "", StringComparison.Ordinal);
+        Assert.DoesNotContain("http", catalogWithoutAttributionLinks, StringComparison.OrdinalIgnoreCase);
         using var doc = JsonDocument.Parse(raw);
         var items = doc.RootElement.GetProperty("items").EnumerateArray().ToList();
         Assert.NotEmpty(items);
@@ -191,22 +193,41 @@ public sealed partial class WebGisApiTests
     }
 
     [Fact]
-    public async Task Basemap_DevelopmentOsmSeed_IsAvailableWithoutExposingPublicUpstreamMetadata()
+    public async Task Basemap_DevelopmentSeedSources_AreAvailableWithoutExposingPublicUpstreamMetadata()
     {
         var viewer = fixture.NewSession(TestUsers.Viewer);
         var response = await viewer.SendRawAsync(HttpMethod.Get, "/api/webgis/v1/basemaps");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var raw = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("tile.openstreetmap.org", raw);
-        Assert.DoesNotContain("public-osm", raw);
+        foreach (var host in new[]
+                 {
+                     "tile.openstreetmap.org", "a.tile.openstreetmap.fr", "a.tile-cyclosm.openstreetmap.fr",
+                     "a.tile.opentopomap.org", "tile.openstreetmap.de", "tiles.maps.eox.at",
+                 })
+            Assert.DoesNotContain(host, raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("{z}", raw, StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(raw);
-        var osm = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray(),
-            item => item.GetProperty("id").GetGuid() == Guid.Parse("9dcadf9f-023b-4f73-8e54-cb64a31d98de"));
-        Assert.Equal("OpenStreetMap", osm.GetProperty("title").GetString());
-        Assert.Equal("© OpenStreetMap contributors", osm.GetProperty("attribution").GetString());
-        Assert.Equal("xyz", osm.GetProperty("protocol").GetString());
-        Assert.Equal(20, osm.GetProperty("levels").GetArrayLength());
-        Assert.True(osm.GetProperty("allowPrint").GetBoolean());
+        var items = doc.RootElement.GetProperty("items").EnumerateArray().ToList();
+        var expected = new (string Id, string Title, int Levels, string AttributionFragment)[]
+        {
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d98de", "OpenStreetMap", 20, "© OpenStreetMap contributors"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9901", "ماهواره Sentinel-2 — ۲۰۱۶ (آزاد تجاری)", 15, "EOX IT Services GmbH"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9902", "ماهواره Sentinel-2 — ۲۰۲۵ (فقط غیرتجاری)", 15, "CC BY-NC-SA 4.0"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9903", "نقشه امدادی OSM (Humanitarian)", 21, "Humanitarian OSM Team"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9904", "نقشه دوچرخه‌سواری CyclOSM", 21, "CyclOSM"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9905", "نقشه توپوگرافی OpenTopoMap", 18, "OpenTopoMap"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9906", "OpenStreetMap فرانسه", 21, "OpenStreetMap France"),
+            ("9dcadf9f-023b-4f73-8e54-cb64a31d9907", "OpenStreetMap آلمان", 19, "OpenStreetMap Deutschland"),
+        };
+        foreach (var (id, title, levels, attributionFragment) in expected)
+        {
+            var item = Assert.Single(items, candidate => candidate.GetProperty("id").GetGuid() == Guid.Parse(id));
+            Assert.Equal(title, item.GetProperty("title").GetString());
+            Assert.Equal(levels, item.GetProperty("levels").GetArrayLength());
+            Assert.Contains(attributionFragment, item.GetProperty("attribution").GetString());
+            Assert.Equal("xyz", item.GetProperty("protocol").GetString());
+            Assert.True(item.GetProperty("allowPrint").GetBoolean());
+        }
     }
 
     [Fact]

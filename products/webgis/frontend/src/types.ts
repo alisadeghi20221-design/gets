@@ -17,9 +17,6 @@ export const PERM = {
   ADMIN_SETTINGS: 'WebGIS.Administration.Settings',
   ADMIN_LAYERS: 'WebGIS.Administration.Layers',
   FIELD_IMPORT: 'WebGIS.Field.Import',
-  NETWORK_TRACE: 'WebGIS.Network.Trace',
-  NETWORK_SET_FLOW: 'WebGIS.Network.SetFlow',
-  NETWORK_MANAGE: 'WebGIS.Network.Manage',
   REPORTS_RUN: 'WebGIS.Reports.Run',
   DASHBOARDS_VIEW: 'WebGIS.Dashboards.View',
   DEVICES_MANAGE: 'WebGIS.Devices.Manage',
@@ -457,69 +454,6 @@ export interface DeviceWithToken {
   name?: string;
 }
 
-export interface NetworkMember {
-  featureId: string;
-  role: 'Source' | 'Sink' | 'None' | 'Edge' | string;
-  fromNodeFeatureId?: string | null;
-  toNodeFeatureId?: string | null;
-  enabled: boolean;
-}
-
-export interface NetworkInfo {
-  id: string;
-  code: string;
-  title: string;
-  description: string;
-  memberCount: number;
-  flowRevision?: number | null;
-  flowComputedAtUtc?: string | null;
-  flowStale?: boolean;
-  flowSourceIds?: string[];
-  members: NetworkMember[];
-  build?: NetworkBuildInfo | null;
-}
-
-export interface NetworkBuildJunction {
-  id: string;
-  kind: 'equipment' | 'endpoint' | 'source' | string;
-  featureId?: string | null;
-  areaId?: string | null;
-  code: string;
-  title?: string | null;
-  lon: number;
-  lat: number;
-  degree: number;
-}
-
-export interface NetworkBuildEdge {
-  featureId: string;
-  businessCode: string;
-  fromJunctionId: string;
-  toJunctionId: string;
-}
-
-export interface NetworkBuildSource {
-  featureId: string;
-  businessCode: string;
-  title?: string | null;
-  geometryKind?: string;
-  junctionId: string;
-}
-
-export interface NetworkBuildInfo {
-  builtAtUtc: string;
-  referenceRevision: number;
-  stale: boolean;
-  snapToleranceMeters: number;
-  sourceTypeIds: string[];
-  junctionCount: number;
-  edgeCount: number;
-  sourceCount: number;
-  junctions: NetworkBuildJunction[];
-  edges: NetworkBuildEdge[];
-  sources: NetworkBuildSource[];
-}
-
 export interface FeatureTemplate {
   id: string;
   typeId: string;
@@ -544,35 +478,4 @@ export interface TemplateComponent {
   typeTitle?: string;
   relativeGeometry: GeoGeometry;
   attrs: Record<string, any>;
-}
-
-export interface FlowDirection {
-  featureId: string;
-  direction: 'WithDigitized' | 'AgainstDigitized' | 'Indeterminate' | 'Uninitialized' | string;
-  status: string;
-}
-
-export interface SetFlowResult {
-  jobId?: string;
-  networkId: string;
-  referenceRevision: number;
-  computedAtUtc: string;
-  directions: FlowDirection[];
-  sourceFeatureIds?: string[];
-  stale?: boolean;
-  diagnostics: string[];
-}
-
-export type TraceMode = 'Connected' | 'Path' | 'Upstream' | 'Downstream';
-
-export interface TraceResult {
-  networkId: string;
-  referenceRevision: number;
-  mode: TraceMode;
-  fromFeatureId: string;
-  toFeatureId?: string | null;
-  elements: string[];
-  flowUsed: boolean;
-  diagnostics: string[];
-  computedAtUtc: string;
 }

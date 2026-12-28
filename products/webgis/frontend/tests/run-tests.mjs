@@ -98,3 +98,47 @@ assert.equal(logic.resolveStartupProfile(profiles.slice(0, 2)).id, 'sys');
 assert.equal(logic.resolveStartupProfile([]), null);
 
 console.log('basemapLogic: all assertions passed');
+
+// ---- exportLogic (whole network + drawn polygon export helpers) ----
+const exportSource = path.join(root, 'src', 'exportLogic.ts');
+const exportOutput = path.join(outputDir, 'exportLogic.mjs');
+const exportCompiled = ts.transpileModule(fs.readFileSync(exportSource, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  fileName: exportSource,
+});
+fs.writeFileSync(exportOutput, exportCompiled.outputText);
+const exportLogic = await import(pathToFileURL(exportOutput).href + `?t=${Date.now()}`);
+
+assert.equal(exportLogic.EXPORT_FORMATS.length, 5);
+assert.deepEqual(exportLogic.EXPORT_FORMATS.map((f) => f.value), ['kmz', 'kml', 'shp', 'gdb', 'geojson']);
+assert.equal(exportLogic.exportExtension('shp'), 'zip');
+assert.equal(exportLogic.exportExtension('gdb'), 'zip');
+assert.equal(exportLogic.exportExtension('kmz'), 'kmz');
+assert.equal(exportLogic.exportFilename('towers', 'kmz'), 'towers.kmz');
+assert.equal(exportLogic.exportFilename('towers', 'shp'), 'towers_shp.zip');
+assert.equal(exportLogic.exportFilename('network', 'gdb'), 'network_gdb.zip');
+assert.equal(exportLogic.exportFilename('network', 'geojson'), 'network.geojson');
+assert.equal(exportLogic.exportFilename('network_selection', 'kml'), 'network_selection.kml');
+
+assert.equal(exportLogic.filenameFromContentDisposition('attachment; filename=network.geojson; filename*=UTF-8\'\'network.geojson'), 'network.geojson');
+assert.equal(exportLogic.filenameFromContentDisposition('attachment; filename="network_selection.kmz"'), 'network_selection.kmz');
+assert.equal(exportLogic.filenameFromContentDisposition("attachment; filename*=UTF-8''%D8%AA%D8%AC%D9%87%DB%8C%D8%B2%D8%A7%D8%AA.geojson"), 'تجهیزات.geojson');
+assert.equal(exportLogic.filenameFromContentDisposition(null), null);
+assert.equal(exportLogic.filenameFromContentDisposition(''), null);
+
+const polygon = { type: 'Polygon', coordinates: [[[51.39, 35.70], [51.41, 35.70], [51.41, 35.72], [51.39, 35.72], [51.39, 35.70]]] };
+assert.equal(exportLogic.isExportablePolygon(polygon), true);
+assert.equal(exportLogic.isExportablePolygon({ type: 'Point', coordinates: [51.4, 35.7] }), false);
+assert.equal(exportLogic.isExportablePolygon({ type: 'Polygon', coordinates: [[[51.39, 35.70], [51.41, 35.70], [51.39, 35.70]]] }), false);
+assert.equal(exportLogic.isExportablePolygon(null), false);
+
+assert.deepEqual(exportLogic.exportRequestBody(polygon), { geometry: polygon });
+assert.deepEqual(exportLogic.exportRequestBody(polygon, []), { geometry: polygon });
+assert.deepEqual(exportLogic.exportRequestBody(polygon, ['layer-1']), { geometry: polygon, layerIds: ['layer-1'] });
+
+assert.equal(exportLogic.previewTotal({ total: 7, layers: [] }), 7);
+assert.equal(exportLogic.previewTotal({ layers: [{ count: 2 }, { count: 5 }] }), 7);
+assert.equal(exportLogic.previewTotal(null), 0);
+assert.equal(exportLogic.EXPORT_SCOPE_HINTS.network.includes('همه لایه‌ها'), true);
+
+console.log('exportLogic: all assertions passed');

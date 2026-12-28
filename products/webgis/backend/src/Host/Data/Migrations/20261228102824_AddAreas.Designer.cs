@@ -1011,110 +1011,6 @@ namespace WebGis.Host.Data.Migrations
                     b.ToTable("profiles", "operations");
                 });
 
-            modelBuilder.Entity("WebGis.Host.Data.NetworkDefinition", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<string>("Code")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("character varying(80)")
-                        .HasColumnName("code");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at_utc");
-
-                    b.Property<string>("Description")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("description");
-
-                    b.Property<bool>("Enabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enabled");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("title");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Code")
-                        .IsUnique();
-
-                    b.ToTable("definitions", "network");
-                });
-
-            modelBuilder.Entity("WebGis.Host.Data.NetworkFlowResult", b =>
-                {
-                    b.Property<Guid>("NetworkId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("network_id");
-
-                    b.Property<DateTime>("ComputedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("computed_at_utc");
-
-                    b.Property<string>("DirectionsJson")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("directions_json");
-
-                    b.Property<long>("ReferenceRevision")
-                        .HasColumnType("bigint")
-                        .HasColumnName("reference_revision");
-
-                    b.HasKey("NetworkId");
-
-                    b.ToTable("flow_results", "network");
-                });
-
-            modelBuilder.Entity("WebGis.Host.Data.NetworkMember", b =>
-                {
-                    b.Property<Guid>("FeatureId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("feature_id");
-
-                    b.Property<Guid>("NetworkId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("network_id");
-
-                    b.Property<bool>("Enabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enabled");
-
-                    b.Property<Guid?>("FromNodeFeatureId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("from_node_feature_id");
-
-                    b.Property<string>("Role")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)")
-                        .HasColumnName("role");
-
-                    b.Property<Guid?>("ToNodeFeatureId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("to_node_feature_id");
-
-                    b.Property<DateTime>("UpdatedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("updated_at_utc");
-
-                    b.HasKey("FeatureId", "NetworkId");
-
-                    b.HasIndex("NetworkId");
-
-                    b.ToTable("members", "network");
-                });
-
             modelBuilder.Entity("WebGis.Host.Data.ReferenceRevision", b =>
                 {
                     b.Property<int>("Id")
@@ -1330,14 +1226,6 @@ namespace WebGis.Host.Data.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("WebGis.Host.Data.NetworkMember", b =>
-                {
-                    b.HasOne("WebGis.Host.Data.NetworkDefinition", null)
-                        .WithMany()
-                        .HasForeignKey("NetworkId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
 #pragma warning restore 612, 618
         }
     }

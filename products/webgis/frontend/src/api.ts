@@ -1,3 +1,5 @@
+import { filenameFromContentDisposition } from './exportLogic';
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -124,4 +126,58 @@ export function buildQuery(params: Record<string, unknown>): string {
   }
   const text = query.toString();
   return text ? '?' + text : '';
+}
+
+export interface DownloadFileOptions {
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  /** Used only when the server does not send a Content-Disposition filename. */
+  fallbackFilename: string;
+}
+
+/**
+ * Fetches a binary export (GET for layer/network exports, POST for the polygon-scoped export) with the
+ * same CSRF + error handling as the JSON API, then saves it through a temporary anchor.
+ * Returns the filename that was saved.
+ */
+export async function downloadApiFile(url: string, options: DownloadFileOptions): Promise<string> {
+  const method = options.method ?? 'GET';
+  const send = async (forceCsrf: boolean): Promise<Response> => {
+    const headers: Record<string, string> = { Accept: '*/*' };
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (method !== 'GET') {
+      const token = (await ensureCsrf(forceCsrf)) ?? getCookie(CSRF_COOKIE);
+      if (token) headers[CSRF_HEADER] = token;
+    }
+    return fetch(url, {
+      method,
+      credentials: 'include',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  };
+  let response = await send(false);
+  if (response.status === 403 && method !== 'GET') response = await send(true);
+  if (response.status === 401) redirectToLogin();
+  if (!response.ok) {
+    let payload: any = null;
+    try { payload = await response.json(); } catch { /* binary/empty error body */ }
+    throw new ApiError(
+      response.status,
+      payload?.code ?? 'export_failed',
+      payload?.detail ?? payload?.title ?? 'خروجی‌گیری ناموفق بود',
+      normalizeErrors(payload?.errors),
+    );
+  }
+  const blob = await response.blob();
+  const filename = filenameFromContentDisposition(response.headers.get('Content-Disposition')) ?? options.fallbackFilename;
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+  return filename;
 }

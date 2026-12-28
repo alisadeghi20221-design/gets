@@ -59,6 +59,18 @@ public static class WebGisSeed
             await db.SaveChangesAsync();
         }
 
+        // The WebGIS network-analysis feature was removed. Retire any activities seeded for it by earlier versions.
+        var retiredNetworkActivities = await db.Activities
+            .Where(x => x.SubsystemId == subsystem.Id && (x.NormalizedCode == "webgis.network" || x.NormalizedCode.StartsWith("webgis.network.")))
+            .ToListAsync();
+        if (retiredNetworkActivities.Count > 0)
+        {
+            var retiredIds = retiredNetworkActivities.Select(x => x.Id).ToList();
+            await db.EffectivePermissions.Where(x => x.SubsystemId == subsystem.Id && retiredIds.Contains(x.ActivityId)).ExecuteDeleteAsync();
+            await db.Activities.Where(x => retiredIds.Contains(x.Id) && x.ParentId != null).ExecuteDeleteAsync();
+            await db.Activities.Where(x => retiredIds.Contains(x.Id)).ExecuteDeleteAsync();
+        }
+
         // Tree is ordered parent-first. Codes are stable identifiers used by WebGIS authorization checks.
         var nodes = new List<Node>
         {
@@ -80,10 +92,6 @@ public static class WebGisSeed
             new("WebGIS.Versioning.EditPrivate", "WebGIS.Versioning", "ویرایش در نسخه خصوصی", "نسخه‌بندی", false, 1),
             new("WebGIS.Versioning.Reconcile", "WebGIS.Versioning", "رفع تعارض نسخه", "نسخه‌بندی", false, 2),
             new("WebGIS.Versioning.Post", "WebGIS.Versioning", "انتشار در نقشه مرجع", "نسخه‌بندی", false, 3),
-            new("WebGIS.Network", SubsystemCode, "شبکه و تحلیل", "شبکه", false, 5),
-            new("WebGIS.Network.SetFlow", "WebGIS.Network", "تعیین جهت جریان", "شبکه", false, 1),
-            new("WebGIS.Network.Trace", "WebGIS.Network", "تحلیل مسیر و اتصال", "شبکه", false, 2),
-            new("WebGIS.Network.Manage", "WebGIS.Network", "مدیریت تعریف شبکه", "شبکه", false, 3),
             new("WebGIS.Reports", SubsystemCode, "گزارش‌های عملیاتی", "گزارش‌ها", false, 6),
             new("WebGIS.Reports.Run", "WebGIS.Reports", "اجرای گزارش‌های عملیاتی", "گزارش‌ها", false, 1),
             new("WebGIS.Reports.Manage", "WebGIS.Reports", "مدیریت تعاریف گزارش", "گزارش‌ها", false, 2),
@@ -144,17 +152,17 @@ public static class WebGisSeed
         {
             "Login", "WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Print",
             "WebGIS.Equipment.View", "WebGIS.Reports.Run",
-            "WebGIS.Dashboards.View", "WebGIS.Network.Trace", "WebGIS.Areas.AM-01"
+            "WebGIS.Dashboards.View", "WebGIS.Areas.AM-01"
         };
         var editor = viewer.Concat(new[]
         {
             "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile",
             "WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete",
-            "WebGIS.Templates.Execute", "WebGIS.Network.SetFlow", "WebGIS.Areas.AM-02"
+            "WebGIS.Templates.Execute", "WebGIS.Areas.AM-02"
         }).Distinct().ToArray();
         var manager = editor.Concat(new[]
         {
-            "WebGIS.Versioning.Post", "WebGIS.Network.Manage", "WebGIS.Map.Basemaps",
+            "WebGIS.Versioning.Post", "WebGIS.Map.Basemaps",
             "WebGIS.Templates.Manage", "WebGIS.Reports.Manage", "WebGIS.Dashboards.Manage",
             "WebGIS.Field.Import", "WebGIS.Field.Review",
             "WebGIS.Overlays.Manage", "WebGIS.Devices.Manage",

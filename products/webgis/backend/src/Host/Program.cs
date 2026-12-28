@@ -124,7 +124,6 @@ app.MapVersioningEndpoints();
 app.MapProfilesEndpoints();
 app.MapTemplatesEndpoints();
 app.MapOperationsEndpoints();
-app.MapNetworkEndpoints();
 app.MapDataExchangeEndpoints();
 app.MapBasemapEndpoints();
 if (app.Environment.IsDevelopment() && basemapRegistry.Options.LocalFixture.Enabled)

@@ -26,7 +26,7 @@ public static class Seeder
     {
         ["T-001"] = (51.35, 35.70), ["T-002"] = (51.40, 35.71), ["T-003"] = (51.45, 35.72), ["T-004"] = (51.50, 35.70),
     };
-    // Expanded demo grid: substations are sources; towers sitting on line endpoints become junctions.
+    // Expanded demo grid distributed over the three areas.
     private static readonly (string Code, string Area, double Lon, double Lat, decimal Height, string Material, int Voltage)[] ExpandedTowerSeeds =
     [
         ("T-101", "AM-03", 51.315, 35.692, 38.5m, "steel", 230), ("T-102", "AM-03", 51.330, 35.725, 44.0m, "concrete", 230),
@@ -146,7 +146,7 @@ public static class Seeder
         db.Layers.AddRange(layerTowers, layerLines, layerSubs);
         await db.SaveChangesAsync();
 
-        // ---- Sample transmission network features, revision 1 ----
+        // ---- Sample transmission grid features, revision 1 ----
         FeatureHead AddFeature(CatalogEntityType type, CatalogSchemaVersion schema, Guid areaId, string code, Geometry geom, object attrs)
         {
             var now = DateTime.UtcNow;
@@ -156,30 +156,18 @@ public static class Seeder
             return head;
         }
         var central = AreaSeeds[0].Id; var east = AreaSeeds[1].Id; var west = AreaSeeds[2].Id;
-        var t1 = AddFeature(tower, towerSchema, west, "T-001", Point(51.35, 35.70), new { height_m = 45.5m, material = "steel", voltage_kv = 230 });
-        var t2 = AddFeature(tower, towerSchema, central, "T-002", Point(51.40, 35.71), new { height_m = 42m, material = "concrete", voltage_kv = 230 });
-        var t3 = AddFeature(tower, towerSchema, central, "T-003", Point(51.45, 35.72), new { height_m = 48m, material = "steel", voltage_kv = 230 });
-        var t4 = AddFeature(tower, towerSchema, east, "T-004", Point(51.50, 35.70), new { height_m = 40m, material = "steel", voltage_kv = 230 });
-        var l1 = AddFeature(line, lineSchema, west, "L-001", Line((51.35, 35.70), (51.40, 35.71)), new { voltage_kv = 230, length_km = 4.5m, conductor = "ACSR 400" });
-        var l2 = AddFeature(line, lineSchema, central, "L-002", Line((51.40, 35.71), (51.45, 35.72)), new { voltage_kv = 230, length_km = 4.8m, conductor = "ACSR 400" });
-        var l3 = AddFeature(line, lineSchema, east, "L-003", Line((51.45, 35.72), (51.50, 35.70)), new { voltage_kv = 230, length_km = 4.9m, conductor = "ACSR 400" });
-        var s1 = AddFeature(substation, substationSchema, west, "S-001", Polygon((51.34, 35.695), (51.36, 35.695), (51.36, 35.705), (51.34, 35.705)), new { voltage_kv = 230, capacity_mva = 320m, ownership = "regional" });
+        AddFeature(tower, towerSchema, west, "T-001", Point(51.35, 35.70), new { height_m = 45.5m, material = "steel", voltage_kv = 230 });
+        AddFeature(tower, towerSchema, central, "T-002", Point(51.40, 35.71), new { height_m = 42m, material = "concrete", voltage_kv = 230 });
+        AddFeature(tower, towerSchema, central, "T-003", Point(51.45, 35.72), new { height_m = 48m, material = "steel", voltage_kv = 230 });
+        AddFeature(tower, towerSchema, east, "T-004", Point(51.50, 35.70), new { height_m = 40m, material = "steel", voltage_kv = 230 });
+        AddFeature(line, lineSchema, west, "L-001", Line((51.35, 35.70), (51.40, 35.71)), new { voltage_kv = 230, length_km = 4.5m, conductor = "ACSR 400" });
+        AddFeature(line, lineSchema, central, "L-002", Line((51.40, 35.71), (51.45, 35.72)), new { voltage_kv = 230, length_km = 4.8m, conductor = "ACSR 400" });
+        AddFeature(line, lineSchema, east, "L-003", Line((51.45, 35.72), (51.50, 35.70)), new { voltage_kv = 230, length_km = 4.9m, conductor = "ACSR 400" });
+        AddFeature(substation, substationSchema, west, "S-001", Polygon((51.34, 35.695), (51.36, 35.695), (51.36, 35.705), (51.34, 35.705)), new { voltage_kv = 230, capacity_mva = 320m, ownership = "regional" });
         await db.SaveChangesAsync();
 
         var (transformer, transformerSchema) = await EnsureTransformerCatalogAsync(db);
         await AddExpandedFeaturesAsync(db, 1, tower, towerSchema, line, lineSchema, substation, substationSchema, transformer, transformerSchema);
-
-        var network = new NetworkDefinition { Code = "transmission-230", Title = "شبکه ۲۳۰ کیلوولت نمونه", Description = "شبکه نمونه چهار دکلی برای آزمون جهت جریان و تحلیل اتصال" };
-        db.NetworkDefinitions.Add(network);
-        await db.SaveChangesAsync();
-        db.NetworkMembers.AddRange(
-            new NetworkMember { NetworkId = network.Id, FeatureId = t1.Id, Role = "Source", Enabled = true },
-            new NetworkMember { NetworkId = network.Id, FeatureId = t2.Id, Role = "None", Enabled = true },
-            new NetworkMember { NetworkId = network.Id, FeatureId = t3.Id, Role = "None", Enabled = true },
-            new NetworkMember { NetworkId = network.Id, FeatureId = t4.Id, Role = "Sink", Enabled = true },
-            new NetworkMember { NetworkId = network.Id, FeatureId = l1.Id, Role = "Edge", Enabled = true, FromNodeFeatureId = t1.Id, ToNodeFeatureId = t2.Id },
-            new NetworkMember { NetworkId = network.Id, FeatureId = l2.Id, Role = "Edge", Enabled = true, FromNodeFeatureId = t2.Id, ToNodeFeatureId = t3.Id },
-            new NetworkMember { NetworkId = network.Id, FeatureId = l3.Id, Role = "Edge", Enabled = true, FromNodeFeatureId = t3.Id, ToNodeFeatureId = t4.Id });
 
         await EnsureSystemExtrasAsync(db);
         await db.SaveChangesAsync();

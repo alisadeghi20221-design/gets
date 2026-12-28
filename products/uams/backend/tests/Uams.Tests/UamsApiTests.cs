@@ -497,13 +497,13 @@ public sealed class UamsApiTests(UamsApiFixture fixture) : IClassFixture<UamsApi
                      "Login", "WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Basemaps", "WebGIS.Map.Print",
                      "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete",
                      "WebGIS.Templates.Execute", "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Versioning.Post",
-                     "WebGIS.Network.SetFlow", "WebGIS.Network.Trace", "WebGIS.Administration.Layers",
+                     "WebGIS.Administration.Layers",
                      "WebGIS.Administration.SystemProfile", "WebGIS.Reports.Run", "WebGIS.Dashboards.View",
                      "WebGIS.Field.Import", "WebGIS.Field.Review", "WebGIS.Overlays.Manage", "WebGIS.Devices.Manage",
                      "WebGIS.Areas", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
                  })
             Assert.Contains(required, codes);
-        Assert.Equal(44, webgisActivities.Count);
+        Assert.Equal(40, webgisActivities.Count);
 
         var roles = (await admin.GetJsonAsync("/api/v1/roles?search=WebGIS&pageSize=100")).Json.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("nameEn").GetString()).ToList();
         Assert.Contains("WebGIS Viewer", roles);
@@ -525,7 +525,7 @@ public sealed class UamsApiTests(UamsApiFixture fixture) : IClassFixture<UamsApi
             activities = new[]
             {
                 "WebGIS.Map.View", "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Reports.Run",
-                "WebGIS.Reports.Manage", "WebGIS.Administration.Layers", "WebGIS.Versioning.Post", "WebGIS.Network.Trace", "WebGIS.Network.SetFlow",
+                "WebGIS.Reports.Manage", "WebGIS.Administration.Layers", "WebGIS.Versioning.Post",
                 "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
             }
         });
@@ -534,12 +534,10 @@ public sealed class UamsApiTests(UamsApiFixture fixture) : IClassFixture<UamsApi
         Assert.True(decisions["WebGIS.Map.View"]);
         Assert.True(decisions["WebGIS.Equipment.View"]);
         Assert.True(decisions["WebGIS.Reports.Run"]);
-        Assert.True(decisions["WebGIS.Network.Trace"]);
         Assert.False(decisions["WebGIS.Equipment.Create"]);
         Assert.False(decisions["WebGIS.Reports.Manage"]);
         Assert.False(decisions["WebGIS.Administration.Layers"]);
         Assert.False(decisions["WebGIS.Versioning.Post"]);
-        Assert.False(decisions["WebGIS.Network.SetFlow"]);
         Assert.True(decisions["WebGIS.Areas.AM-01"]);
         Assert.False(decisions["WebGIS.Areas.AM-02"]);
         Assert.False(decisions["WebGIS.Areas.AM-03"]);

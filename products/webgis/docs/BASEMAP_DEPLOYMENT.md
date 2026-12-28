@@ -147,11 +147,31 @@ Docker Compose overrides `Basemap__Connections__local-fixture__BaseUrl` to `http
 
 The seeded fixture source id is `9dcadf9f-023b-4f73-8e54-cb64a31d97de` (title «پس‌زمینه آزمایشی») and is intended only as synthetic data, never an organizational CRS/provider decision.
 
-### Public OpenStreetMap in Development
+### Public OpenStreetMap and free imagery in Development
 
-`appsettings.Development.json` also ships the metadata-only `public-osm` connection (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`, `UserAgent`, public-network flag) and a `Basemap:DevelopmentSources` entry with id `9dcadf9f-023b-4f73-8e54-cb64a31d98de`, title «OpenStreetMap», attribution «© OpenStreetMap contributors», sort order 5 and zoom 0..19. With `SeedDevelopmentSources=true` and `AllowPublicConnectionsInDevelopment=true`, the Development host seeds it as an active published source, so it is selectable as the live map background from the «نقشه پایه» panel without any browser call to OSM (all tiles still pass through the same-origin WebGIS tile gateway and server cache).
+`appsettings.Development.json` also ships metadata-only public-network connections (`UserAgent`, no credentials in the database) plus `Basemap:DevelopmentSources` entries. With `SeedDevelopmentSources=true` and `AllowPublicConnectionsInDevelopment=true`, the Development host seeds each missing GUID as an active published source. They are immediately selectable from the «نقشه پایه» panel; the browser still talks only to the same-origin WebGIS tile gateway, never directly to the upstream host.
 
-This public connection is loaded **only** in Development and fails registry startup if copied into Production. Public OSM usage is also subject to OpenStreetMap's tile usage policy; the configured User-Agent identifies WebGIS and production must not rely on the public tile server. For Production, point an `organization` connection at an internally approved/licensed OSM raster service under `Basemap:Connections`, then create/test/preview/publish an OSM basemap draft (or use deployment-managed seeding only where appropriate). No source code change is required to change provider or alias.
+| Sort | Development source | Connection / pattern | Upstream | Zoom |
+| --- | --- | --- | --- | --- |
+| 5 | OpenStreetMap | `public-osm` / `png` | `tile.openstreetmap.org` | 0..19 |
+| 6 | Sentinel-2 cloudless 2016 (free commercial use) | `public-eox-s2cloudless` / `s2cloudless-2016` | `tiles.maps.eox.at` (EOX) | 0..14 |
+| 7 | Sentinel-2 cloudless 2025 (non-commercial only) | `public-eox-s2cloudless` / `s2cloudless-2025` | `tiles.maps.eox.at` (EOX) | 0..14 |
+| 15 | OSM Humanitarian | `public-osm-fr` / `hot` | `a.tile.openstreetmap.fr` | 0..20 |
+| 20 | CyclOSM | `public-cyclosm` / `png` | `a.tile-cyclosm.openstreetmap.fr` | 0..20 |
+| 25 | OpenTopoMap | `public-opentopomap` / `png` | `a.tile.opentopomap.org` | 0..17 |
+| 30 | OpenStreetMap France | `public-osm-fr` / `osmfr` | `a.tile.openstreetmap.fr` | 0..20 |
+| 35 | OpenStreetMap Germany | `public-osm-de` / `png` | `tile.openstreetmap.de` | 0..18 |
+
+The OSM standard source id is `9dcadf9f-023b-4f73-8e54-cb64a31d98de`; the added ids run from `9dcadf9f-023b-4f73-8e54-cb64a31d9901` through `...9907`. OSM itself publishes the standard raster style; the other OSM-based styles are community/regional renderings of OSM data and are not OSMF tile servers. The two Sentinel-2 entries are satellite imagery from EOX, not OSM data. All are raster images (PNG/JPEG); vector styles and an automatic satellite+labels hybrid are not part of this version.
+
+These public connections are loaded **only** in Development and fail registry startup if copied into Production. For development/demo evaluation only:
+
+- OSM Standard follows the [OSMF tile usage policy](https://operations.osmfoundation.org/policies/tiles/): visible attribution, an identifying User-Agent, normal interactive use only, and no bulk prefetch/offline download. The configured gateway sends its own User-Agent, so review proxy/header and cache requirements before any shared or long-running deployment.
+- OSM France (Humanitarian, CyclOSM, OSM France) publishes a [usage policy](https://www.openstreetmap.fr/usage/) that permits free use only for public, non-profit, moderate-traffic sites; an authenticated corporate intranet needs the operator's permission or a self-hosted/licensed tile service. OpenTopoMap tiles are CC-BY-SA and larger projects are asked to contact its operators.
+- EOX Sentinel-2 cloudless 2016 is CC BY 4.0 and permits reasonable commercial use with attribution. The newer 2025 layer is CC BY-NC-SA 4.0: non-commercial/pre-release evaluation only, and it requires a commercial licence for internal government/B2B or other commercial use. Keep the displayed EOX attribution and use the layer's own zoom ceiling.
+- Sentinel-2 cloudless is 10 m imagery capped at zoom 14; it is suitable for wide-area context, not parcel-level work. High-resolution commercial satellite imagery needs an organisation-licensed/internal service and is not added as a free public connection.
+
+For Production, point an `organization` connection at an internally approved/licensed raster service under `Basemap:Connections`, then create/test/preview/publish a basemap draft (or use deployment-managed seeding only where appropriate). No source code change is required to change provider or alias. Adding another Development seed is data-only as well: add a `Connections` alias/grid/pattern and a fresh GUID under `Basemap:DevelopmentSources`; the seeder inserts only missing ids and never overwrites an existing source revision.
 
 ## 7. Offline / internal deployment
 

@@ -5,7 +5,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
-  AimOutlined, BgColorsOutlined, CheckCircleOutlined, CloseOutlined, CloudUploadOutlined, DeleteOutlined, EditOutlined,
+  AimOutlined, BgColorsOutlined, CheckCircleOutlined, CloseOutlined, CloudDownloadOutlined, CloudUploadOutlined, DeleteOutlined, EditOutlined,
   ColumnWidthOutlined, DownOutlined, FolderOpenOutlined, FolderOutlined, FormOutlined, GlobalOutlined, HomeOutlined,
   InfoCircleOutlined, InsertRowBelowOutlined, LeftOutlined, MinusOutlined, MenuFoldOutlined, MenuUnfoldOutlined, NodeIndexOutlined,
   PartitionOutlined, PlusOutlined, PrinterOutlined, ProfileOutlined, PushpinOutlined, ReloadOutlined,
@@ -35,7 +35,7 @@ import { defaults as defaultControls, ScaleLine } from 'ol/control';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style } from 'ol/style';
 import Icon from 'ol/style/Icon';
-import { api, ApiError, buildQuery } from '../api';
+import { api, ApiError, buildQuery, downloadApiFile } from '../api';
 import type {
   AreaInfo, BasemapCatalogItem, BasemapCatalogResponse, BasemapPrintPlan, Branch, Catalog, Conflict, EntitySchema, EntityType, FeatureCollection, FeatureTemplate, GeoFeature, GeoGeometry,
   GeometryKind, LayerDef, LayerGroupDef, LayerStyle, MapProfile, MapProfileContent, Me, ReconcileResult, SchemaField,
@@ -49,6 +49,9 @@ import {
 import { createBasemapTileLayer } from '../components/basemapTiles';
 import type { BasemapTileHandle } from '../components/basemapTiles';
 import BasemapSelector from '../components/BasemapSelector';
+import {
+  EXPORT_FORMATS, EXPORT_FORMAT_SHORT_LABELS, exportFilename, exportRequestBody, previewTotal, type ExportFormat, type PolygonExportPreview,
+} from '../exportLogic';
 
 const DEFAULT_CENTER: [number, number] = [53.688, 32.427];
 const DEFAULT_ZOOM = 5;
@@ -618,6 +621,12 @@ type LayerRenderInfo = { style: LayerStyle; visible: boolean; minZoom: number; m
 type VersionPlan = { branchId: string; branchName: string; planId: string | null; targetRevision: number };
 type PostResult = { revision?: number; affectedLayers: string[]; message: string };
 
+function regionAreaLabel(area: number): string {
+  if (area >= 1_000_000) return `مساحت محدوده: ${faNum(Math.round(area / 10_000) / 100)} کیلومترمربع`;
+  if (area >= 10_000) return `مساحت محدوده: ${faNum(Math.round(area / 100) / 100)} هکتار`;
+  return `مساحت محدوده: ${faNum(Math.round(area))} مترمربع`;
+}
+
 export default function MapPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
@@ -656,7 +665,17 @@ export default function MapPage() {
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkGeometries, setBulkGeometries] = useState<GeoGeometry[]>([]);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
-  const [toolbarPanel, setToolbarPanel] = useState<'measure' | null>(null);
+  const [toolbarPanel, setToolbarPanel] = useState<'measure' | 'export' | null>(null);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('geojson');
+  const [networkExporting, setNetworkExporting] = useState(false);
+  const [regionDrawMode, setRegionDrawMode] = useState(false);
+  const [regionGeometry, setRegionGeometry] = useState<GeoGeometry | null>(null);
+  const [regionAreaM2, setRegionAreaM2] = useState<number | null>(null);
+  const [regionPreview, setRegionPreview] = useState<PolygonExportPreview | null>(null);
+  const [regionPreviewLoading, setRegionPreviewLoading] = useState(false);
+  const [regionPreviewError, setRegionPreviewError] = useState<string | null>(null);
+  const [regionModalOpen, setRegionModalOpen] = useState(false);
+  const [regionExporting, setRegionExporting] = useState(false);
   const [basemapPanelOpen, setBasemapPanelOpen] = useState(false);
   const [basemapError, setBasemapError] = useState(false);
   const [basemapLoaded, setBasemapLoaded] = useState(false);
@@ -801,6 +820,7 @@ export default function MapPage() {
   const vectorSourceRef = useRef<VectorSource | null>(null);
   const vectorLayerRef = useRef<VectorLayer | null>(null);
   const measureSourceRef = useRef<VectorSource | null>(null);
+  const regionSourceRef = useRef<VectorSource | null>(null);
   const draftSourceRef = useRef<VectorSource | null>(null);
   const basemapGroupRef = useRef<LayerGroup | null>(null);
   const basemapHandleRef = useRef<BasemapTileHandle | null>(null);
@@ -816,6 +836,7 @@ export default function MapPage() {
   const infoModeRef = useRef(false);
   const appliedProfileRef = useRef<string | null>(null);
   const initialFitDoneRef = useRef(false);
+  const regionPreviewTokenRef = useRef(0);
 
   // Latest-value refs read by OL handlers / the style function (which are created once).
   layersRef.current = new Map(layers.map((l) => [l.id, {
@@ -823,7 +844,7 @@ export default function MapPage() {
   }]));
   selectionRef.current = selectedFeatureId;
   infoModeRef.current = infoMode;
-  uiRef.current.allowSelect = !drawMode && !editGeomMode && !measureKind && !bulkMode;
+  uiRef.current.allowSelect = !drawMode && !editGeomMode && !measureKind && !bulkMode && !regionDrawMode;
 
   const styleFunction = (feature: FeatureLike, resolution: number): Style[] | undefined => {
     const layerId = feature.get('layerId') as string | undefined;
@@ -866,6 +887,15 @@ export default function MapPage() {
         image: new CircleStyle({ radius: 5, fill: new Fill({ color: '#d97706' }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }),
       }),
     });
+    const regionSource = new VectorSource();
+    const regionLayer = new VectorLayer({
+      source: regionSource, zIndex: 25,
+      style: new Style({
+        stroke: new Stroke({ color: '#0e7490', width: 3, lineDash: [9, 5] }),
+        fill: new Fill({ color: 'rgba(14, 116, 144, .14)' }),
+        image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#0e7490' }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }),
+      }),
+    });
     const draftSource = new VectorSource();
     const draftLayer = new VectorLayer({
       source: draftSource, zIndex: 15,
@@ -879,7 +909,7 @@ export default function MapPage() {
     const basemapGroup = new LayerGroup({ layers: [], zIndex: 0 });
     const map = new OlMap({
       target: el,
-      layers: [basemapGroup, vectorLayer, draftLayer, measureLayer],
+      layers: [basemapGroup, vectorLayer, draftLayer, measureLayer, regionLayer],
       view,
       controls: defaultControls({ attribution: false, zoom: false, rotate: false }).extend([
         new ScaleLine({ units: 'metric', bar: false, minWidth: 90, text: true }),
@@ -892,6 +922,7 @@ export default function MapPage() {
     vectorSourceRef.current = source;
     vectorLayerRef.current = vectorLayer;
     measureSourceRef.current = measureSource;
+    regionSourceRef.current = regionSource;
     draftSourceRef.current = draftSource;
     basemapGroupRef.current = basemapGroup;
     basemapGenerationRef.current++;
@@ -934,6 +965,7 @@ export default function MapPage() {
       vectorSourceRef.current = null;
       vectorLayerRef.current = null;
       measureSourceRef.current = null;
+      regionSourceRef.current = null;
       draftSourceRef.current = null;
       basemapGenerationRef.current++;
       basemapHandleRef.current?.dispose();
@@ -1236,6 +1268,7 @@ export default function MapPage() {
   };
 
   const startMeasure = (kind: 'LineString' | 'Polygon') => {
+    setRegionDrawMode(false);
     setDrawMode(null);
     setEditGeomMode(false);
     setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
@@ -1243,15 +1276,105 @@ export default function MapPage() {
     setMeasureKind(kind);
   };
 
+  // ---- Polygon export: draw a polygon and export every equipment inside it ------------------
+  async function loadRegionPreview(geometry: GeoGeometry) {
+    const token = ++regionPreviewTokenRef.current;
+    setRegionPreviewLoading(true);
+    setRegionPreviewError(null);
+    setRegionPreview(null);
+    try {
+      const result = await api<PolygonExportPreview>('/api/v1/export/polygon/preview', {
+        method: 'POST', body: exportRequestBody(geometry),
+      });
+      if (token === regionPreviewTokenRef.current) setRegionPreview(result);
+    } catch (error) {
+      if (token === regionPreviewTokenRef.current) setRegionPreviewError(apiErrorMessage(error, 'محاسبه تعداد تجهیزات محدوده ناموفق بود'));
+    } finally {
+      if (token === regionPreviewTokenRef.current) setRegionPreviewLoading(false);
+    }
+  }
+
+  const startRegionExportDraw = () => {
+    setToolbarPanel(null);
+    clearMeasurement();
+    setDrawMode(null);
+    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
+    setEditGeomMode(false);
+    setRegionModalOpen(false);
+    setRegionGeometry(null);
+    setRegionAreaM2(null);
+    setRegionPreview(null);
+    setRegionPreviewError(null);
+    regionPreviewTokenRef.current++;
+    regionSourceRef.current?.clear();
+    setRegionDrawMode(true);
+  };
+
+  const clearRegionExport = () => {
+    regionPreviewTokenRef.current++;
+    setRegionDrawMode(false);
+    setRegionModalOpen(false);
+    setRegionGeometry(null);
+    setRegionAreaM2(null);
+    setRegionPreview(null);
+    setRegionPreviewError(null);
+    regionSourceRef.current?.clear();
+  };
+
+  const downloadNetworkExport = async () => {
+    setNetworkExporting(true);
+    try {
+      const filename = await downloadApiFile(`/api/v1/export/network?format=${encodeURIComponent(exportFormat)}`, {
+        fallbackFilename: exportFilename('network', exportFormat),
+      });
+      message.success(`فایل خروجی «${filename}» آماده شد`);
+    } catch (error) { showApiError(error); } finally { setNetworkExporting(false); }
+  };
+
+  const downloadRegionExport = async () => {
+    if (!regionGeometry || regionExporting) return;
+    setRegionExporting(true);
+    try {
+      const filename = await downloadApiFile(`/api/v1/export/polygon?format=${encodeURIComponent(exportFormat)}`, {
+        method: 'POST', body: exportRequestBody(regionGeometry), fallbackFilename: exportFilename('network_selection', exportFormat),
+      });
+      message.success(`فایل خروجی «${filename}» آماده شد`);
+    } catch (error) { showApiError(error); } finally { setRegionExporting(false); }
+  };
+
+  // ---- Region (polygon) export draw interaction ------------------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    const source = regionSourceRef.current;
+    if (!map || !source || !regionDrawMode) return;
+    const draw = new Draw({ type: 'Polygon', source });
+    dblClickRef.current?.setActive(false);
+    draw.on('drawend', (evt) => {
+      const geom = evt.feature.getGeometry();
+      if (!geom) return;
+      const geometry = new GeoJSON().writeGeometryObject(geom, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
+      setRegionGeometry(geometry);
+      setRegionAreaM2(getArea(geom, { projection: 'EPSG:3857' }));
+      setRegionDrawMode(false);
+      setRegionModalOpen(true);
+      void loadRegionPreview(geometry);
+    });
+    map.addInteraction(draw);
+    return () => {
+      map.removeInteraction(draw);
+      dblClickRef.current?.setActive(true);
+    };
+  }, [regionDrawMode]);
+
   // ---- Snapping (vertices + edges of current published/local features) -----------------
   useEffect(() => {
     const map = mapRef.current;
     const source = vectorSourceRef.current;
-    if (!map || !source || !snapEnabled || (!drawMode && !editGeomMode && !bulkMode && !measureKind)) return;
+    if (!map || !source || !snapEnabled || (!drawMode && !editGeomMode && !bulkMode && !measureKind && !regionDrawMode)) return;
     const snap = new Snap({ source, pixelTolerance: 12, vertex: true, edge: true });
     map.addInteraction(snap);
     return () => { map.removeInteraction(snap); };
-  }, [snapEnabled, drawMode, editGeomMode, bulkMode, measureKind]);
+  }, [snapEnabled, drawMode, editGeomMode, bulkMode, measureKind, regionDrawMode]);
 
   // ---- Mutations -----------------------------------------------------------
   const refreshData = async () => {
@@ -1377,6 +1500,7 @@ export default function MapPage() {
     if (!targetLayer) { message.warning('ابتدا لایه مقصد را از فهرست لایه‌ها انتخاب کنید'); return; }
     if (!canCreateNow) return;
     clearMeasurement();
+    setRegionDrawMode(false);
     setDrawMode(null);
     setEditGeomMode(false);
     setPendingCreate(null);
@@ -1500,6 +1624,7 @@ export default function MapPage() {
     const next = !infoMode;
     setInfoMode(next);
     if (next) {
+      setRegionDrawMode(false);
       setDrawMode(null);
       setEditGeomMode(false);
       setBulkMode(false);
@@ -1515,6 +1640,7 @@ export default function MapPage() {
     if (!targetLayer) { message.warning('ابتدا لایه مقصد را از فهرست لایه‌ها انتخاب کنید'); return; }
     if (!canCreateNow) return;
     clearMeasurement();
+    setRegionDrawMode(false);
     setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
     setEditGeomMode(false);
     setDrawMode((prev) => (prev ? null : targetLayer.geometryKind));
@@ -1525,6 +1651,7 @@ export default function MapPage() {
     if (!activeBranch) { message.warning('برای ویرایش هندسه ابتدا یک نسخه خصوصی انتخاب کنید'); return; }
     if (!selectedType?.schema) { message.warning('طرح‌واره این نوع عارضه تعریف نشده است؛ ویرایش ممکن نیست'); return; }
     clearMeasurement();
+    setRegionDrawMode(false);
     setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
     setDrawMode(null);
     setEditGeomMode(true);
@@ -2085,6 +2212,41 @@ export default function MapPage() {
             ) : null}
 
             <Popover
+              open={toolbarPanel === 'export'} onOpenChange={(open) => setToolbarPanel(open ? 'export' : null)}
+              trigger="click" placement="bottomRight" title="خروجی داده"
+              content={
+                <div className="toolbar-popover export-popover">
+                  <span className="map-field-label" id="map-export-format-label">فرمت خروجی</span>
+                  <Radio.Group
+                    aria-labelledby="map-export-format-label" className="export-format-radio"
+                    value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
+                  >
+                    {EXPORT_FORMATS.map((option) => (
+                      <Radio key={option.value} value={option.value}>{EXPORT_FORMAT_SHORT_LABELS[option.value]}</Radio>
+                    ))}
+                  </Radio.Group>
+                  <Button type="primary" icon={<CloudDownloadOutlined />} loading={networkExporting} onClick={() => { void downloadNetworkExport(); }}>
+                    دانلود خروجی کل شبکه
+                  </Button>
+                  <Button type={regionDrawMode ? 'primary' : 'default'} icon={<AimOutlined />} onClick={startRegionExportDraw}>
+                    رسم پلیگون و خروجی محدوده
+                  </Button>
+                  <div className="soft-text toolbar-popover-hint">
+                    «خروجی کل شبکه» همه لایه‌ها و تجهیزات امور قابل دسترسی شما را در یک فایل می‌گیرد. با رسم پلیگون، فقط تجهیزات داخل (یا متقاطع با) محدوده خروجی گرفته می‌شود.
+                  </div>
+                </div>
+              }
+            >
+              <Tooltip title={regionDrawMode ? 'در حال ترسیم محدوده خروجی' : 'خروجی داده — کل شبکه یا محدوده ترسیمی'}>
+                <Button
+                  className="toolbar-icon-btn" aria-label="خروجی داده" aria-haspopup="dialog" aria-expanded={toolbarPanel === 'export'}
+                  type={toolbarPanel === 'export' || regionDrawMode || regionGeometry ? 'primary' : 'default'}
+                  icon={<CloudDownloadOutlined />}
+                />
+              </Tooltip>
+            </Popover>
+
+            <Popover
               open={toolbarPanel === 'measure'} onOpenChange={(open) => setToolbarPanel(open ? 'measure' : null)}
               trigger="click" placement="bottomRight" title="اندازه‌گیری"
               content={
@@ -2259,6 +2421,20 @@ export default function MapPage() {
                 <Button size="small" onClick={clearMeasurement}>پاک کردن</Button>
               </div>
             ) : null}
+            {regionDrawMode ? (
+              <div className="map-mode-banner" role="status">
+                <AimOutlined /> در حال ترسیم محدوده خروجی — رأس‌های پلیگون را روی نقشه کلیک کنید و برای پایان دوبار کلیک کنید.
+                <Button size="small" onClick={() => setRegionDrawMode(false)}>لغو</Button>
+              </div>
+            ) : null}
+            {regionGeometry && !regionDrawMode && !regionModalOpen ? (
+              <div className="map-mode-banner map-mode-banner--edit" role="status">
+                <AimOutlined /> محدوده خروجی روی نقشه مشخص است
+                {regionPreview ? ` — ${faNum(previewTotal(regionPreview))} تجهیز در ${faNum(regionPreview.layers.length)} لایه` : regionPreviewLoading ? ' — در حال شمارش تجهیزات…' : ''}
+                <Button size="small" type="primary" onClick={() => setRegionModalOpen(true)}>مشاهده و دانلود خروجی</Button>
+                <Button size="small" onClick={clearRegionExport}>پاک کردن محدوده</Button>
+              </div>
+            ) : null}
             {featuresQuery.isFetching ? (
               <div className="map-loading" role="status"><Spin size="small" /> در حال بارگذاری عوارض…</div>
             ) : null}
@@ -2338,6 +2514,64 @@ export default function MapPage() {
           ) : null}
         </section>
       </div>
+
+      {/* ---------- Polygon-scoped export modal ---------- */}
+      <Modal
+        open={regionModalOpen && !!regionGeometry}
+        onCancel={() => setRegionModalOpen(false)}
+        title={<span><AimOutlined /> خروجی تجهیزات داخل پلیگون</span>}
+        width={640} destroyOnHidden
+        footer={[
+          <Button key="close" onClick={() => setRegionModalOpen(false)}>بستن</Button>,
+          <Button key="redraw" icon={<AimOutlined />} onClick={() => { setRegionModalOpen(false); startRegionExportDraw(); }}>رسم مجدد پلیگون</Button>,
+          <Button
+            key="download" type="primary" icon={<CloudDownloadOutlined />} loading={regionExporting}
+            disabled={regionPreviewLoading || previewTotal(regionPreview) === 0} onClick={() => { void downloadRegionExport(); }}
+          >
+            دانلود خروجی محدوده
+          </Button>,
+        ]}
+      >
+        <div className="export-region-modal">
+          <div className="export-region-summary">
+            <Tag color="cyan">پلیگون ترسیم‌شده روی نقشه</Tag>
+            {regionAreaM2 != null ? <Tag>{regionAreaLabel(regionAreaM2)}</Tag> : null}
+            {regionPreview ? <Tag color="blue">{faNum(previewTotal(regionPreview))} تجهیز</Tag> : null}
+          </div>
+          {regionPreviewLoading ? (
+            <div className="center-pad export-region-preview"><Spin size="small" /> در حال بررسی تجهیزات داخل پلیگون…</div>
+          ) : regionPreviewError ? (
+            <Alert
+              type="error" showIcon title="محاسبه تجهیزات داخل محدوده ناموفق بود" description={regionPreviewError}
+              action={<Button size="small" onClick={() => { if (regionGeometry) void loadRegionPreview(regionGeometry); }}>تلاش دوباره</Button>}
+            />
+          ) : regionPreview && previewTotal(regionPreview) > 0 ? (
+            <>
+              <Alert type="success" showIcon title={`${faNum(previewTotal(regionPreview))} تجهیز در ${faNum(regionPreview.layers.length)} لایه داخل این پلیگون یافت شد`} />
+              <div className="export-region-layers">
+                {regionPreview.layers.map((layer) => (
+                  <Tag key={layer.layerId} color="blue">{layer.layerTitle}: {faNum(layer.count)}</Tag>
+                ))}
+              </div>
+            </>
+          ) : (
+            <Alert
+              type="warning" showIcon title="هیچ تجهیزی داخل این پلیگون یافت نشد"
+              description="پلیگون دیگری رسم کنید یا محدوده را بزرگ‌تر بگیرید تا تجهیزات در آن قرار گیرند."
+            />
+          )}
+          <div className="form-field export-region-format">
+            <label className="map-field-label" htmlFor="region-export-format">فرمت خروجی</label>
+            <Select
+              id="region-export-format" aria-label="انتخاب فرمت خروجی محدوده" style={{ width: '100%' }} value={exportFormat}
+              onChange={(value) => setExportFormat(value as ExportFormat)} options={EXPORT_FORMATS}
+            />
+          </div>
+          <div className="soft-text export-region-hint">
+            خروجی محدوده از داده‌های منتشرشده اصلی (DEFAULT) و فقط از امور قابل دسترسی شما تهیه می‌شود؛ تغییرات نسخه خصوصی فعال در آن نیست. همه لایه‌ها شامل می‌شوند (حتی لایه‌های خاموش روی نقشه) و تجهیزاتی که هندسه‌شان داخل پلیگون است یا آن را قطع می‌کند (مانند خطوط عبوری) نیز در خروجی می‌آیند.
+          </div>
+        </div>
+      </Modal>
 
       {/* ---------- Equipment info modal (opened by the i tool on the map) ---------- */}
       {infoFeature ? (() => {

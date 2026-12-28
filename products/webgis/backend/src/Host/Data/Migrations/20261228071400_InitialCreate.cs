@@ -23,9 +23,6 @@ namespace WebGis.Host.Data.Migrations
                 name: "operations");
 
             migrationBuilder.EnsureSchema(
-                name: "network");
-
-            migrationBuilder.EnsureSchema(
                 name: "asset");
 
             migrationBuilder.EnsureSchema(
@@ -97,23 +94,6 @@ namespace WebGis.Host.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "definitions",
-                schema: "network",
-                columns: table => new
-                {
-                    id = table.Column<Guid>(type: "uuid", nullable: false),
-                    code = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: false),
-                    title = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
-                    description = table.Column<string>(type: "text", nullable: false),
-                    enabled = table.Column<bool>(type: "boolean", nullable: false),
-                    created_at_utc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_definitions", x => x.id);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "devices",
                 schema: "operations",
                 columns: table => new
@@ -172,21 +152,6 @@ namespace WebGis.Host.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_feature_history", x => x.id);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "flow_results",
-                schema: "network",
-                columns: table => new
-                {
-                    network_id = table.Column<Guid>(type: "uuid", nullable: false),
-                    reference_revision = table.Column<long>(type: "bigint", nullable: false),
-                    computed_at_utc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    directions_json = table.Column<string>(type: "text", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_flow_results", x => x.network_id);
                 });
 
             migrationBuilder.CreateTable(
@@ -317,31 +282,6 @@ namespace WebGis.Host.Data.Migrations
                         principalTable: "dashboard_categories",
                         principalColumn: "id",
                         onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "members",
-                schema: "network",
-                columns: table => new
-                {
-                    feature_id = table.Column<Guid>(type: "uuid", nullable: false),
-                    network_id = table.Column<Guid>(type: "uuid", nullable: false),
-                    role = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: false),
-                    enabled = table.Column<bool>(type: "boolean", nullable: false),
-                    from_node_feature_id = table.Column<Guid>(type: "uuid", nullable: true),
-                    to_node_feature_id = table.Column<Guid>(type: "uuid", nullable: true),
-                    updated_at_utc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_members", x => new { x.feature_id, x.network_id });
-                    table.ForeignKey(
-                        name: "FK_members_definitions_network_id",
-                        column: x => x.network_id,
-                        principalSchema: "network",
-                        principalTable: "definitions",
-                        principalColumn: "id",
-                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
@@ -567,13 +507,6 @@ namespace WebGis.Host.Data.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_definitions_code",
-                schema: "network",
-                table: "definitions",
-                column: "code",
-                unique: true);
-
-            migrationBuilder.CreateIndex(
                 name: "IX_delta_branch_id_created_at_utc",
                 schema: "versions",
                 table: "delta",
@@ -654,12 +587,6 @@ namespace WebGis.Host.Data.Migrations
                 column: "type_id");
 
             migrationBuilder.CreateIndex(
-                name: "IX_members_network_id",
-                schema: "network",
-                table: "members",
-                column: "network_id");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_outbox_events_type_revision",
                 schema: "integration",
                 table: "outbox_events",
@@ -720,16 +647,8 @@ namespace WebGis.Host.Data.Migrations
                 schema: "asset");
 
             migrationBuilder.DropTable(
-                name: "flow_results",
-                schema: "network");
-
-            migrationBuilder.DropTable(
                 name: "layers",
                 schema: "catalog");
-
-            migrationBuilder.DropTable(
-                name: "members",
-                schema: "network");
 
             migrationBuilder.DropTable(
                 name: "outbox_events",
@@ -758,10 +677,6 @@ namespace WebGis.Host.Data.Migrations
             migrationBuilder.DropTable(
                 name: "fields",
                 schema: "catalog");
-
-            migrationBuilder.DropTable(
-                name: "definitions",
-                schema: "network");
 
             migrationBuilder.DropTable(
                 name: "branch",
