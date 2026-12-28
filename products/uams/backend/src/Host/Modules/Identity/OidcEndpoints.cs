@@ -33,24 +33,28 @@ public static class OidcEndpoints
         IConfiguration configuration, ILoggerFactory loggerFactory, CancellationToken ct)
     {
         var logger = loggerFactory.CreateLogger("Oidc.Authorize");
-        if (ctx.User.Identity?.IsAuthenticated != true)
+        var request = OpenIddictServerAspNetCoreHelpers.GetOpenIddictServerRequest(ctx);
+        var clientSubsystemCode = configuration[$"Oidc:ClientSubsystems:{request?.ClientId}"] ?? AuthService.UamsSubsystemCode;
+        AuthenticationProperties ChallengeProperties()
         {
-            return Results.Challenge(new AuthenticationProperties
+            var properties = new AuthenticationProperties
             {
                 RedirectUri = ctx.Request.PathBase + ctx.Request.Path + ctx.Request.QueryString
-            }, [IdentityConstants.ApplicationScheme]);
+            };
+            properties.Items["subsystem"] = clientSubsystemCode;
+            return properties;
+        }
+        if (ctx.User.Identity?.IsAuthenticated != true)
+        {
+            return Results.Challenge(ChallengeProperties(), [IdentityConstants.ApplicationScheme]);
         }
         var validation = await sessions.ValidateAsync(ctx.User.SessionId(), false, ct);
         if (!validation.Valid)
         {
             await ctx.SignOutAsync(IdentityConstants.ApplicationScheme);
-            return Results.Challenge(new AuthenticationProperties
-            {
-                RedirectUri = ctx.Request.PathBase + ctx.Request.Path + ctx.Request.QueryString
-            }, [IdentityConstants.ApplicationScheme]);
+            return Results.Challenge(ChallengeProperties(), [IdentityConstants.ApplicationScheme]);
         }
-        var request = OpenIddictServerAspNetCoreHelpers.GetOpenIddictServerRequest(ctx) ?? throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
-        var clientSubsystemCode = configuration[$"Oidc:ClientSubsystems:{request.ClientId}"] ?? AuthService.UamsSubsystemCode;
+        if (request is null) throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
         var subsystem = await db.Subsystems.AsNoTracking().FirstOrDefaultAsync(x => x.NormalizedCode == clientSubsystemCode.ToLowerInvariant(), ct)
                         ?? throw new InvalidOperationException("OIDC client subsystem is not configured.");
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == ctx.User.UserId(), ct);
@@ -65,6 +69,7 @@ public static class OidcEndpoints
         identity.AddClaim(new Claim(Claims.Subject, user.Id.ToString()));
         identity.AddClaim(new Claim(Claims.Name, user.UserName ?? ""));
         identity.AddClaim(new Claim(Claims.PreferredUsername, user.UserName ?? ""));
+        identity.AddClaim(new Claim("display_name", user.DisplayName));
         identity.AddClaim(new Claim(Claims.Email, user.Email ?? ""));
         identity.AddClaim(new Claim("sid", ctx.User.SessionId().ToString()));
         identity.AddClaim(new Claim("subsystem", subsystem.Code));
@@ -75,7 +80,7 @@ public static class OidcEndpoints
         {
             claim.SetDestinations(claim.Type switch
             {
-                Claims.Subject or Claims.Name or Claims.PreferredUsername or Claims.Email or "sid" or "subsystem" or Claims.Role => [Destinations.AccessToken, Destinations.IdentityToken],
+                Claims.Subject or Claims.Name or Claims.PreferredUsername or Claims.Email or "display_name" or "sid" or "subsystem" or Claims.Role => [Destinations.AccessToken, Destinations.IdentityToken],
                 _ => [Destinations.AccessToken]
             });
         }
@@ -109,17 +114,25 @@ public static class OidcEndpoints
             var validation = await sessions.ValidateAsync(sid, false, ct);
             if (!validation.Valid)
                 return OAuthError("invalid_grant", "The session is no longer active.");
-            var principal = result.Principal;
-            principal.SetScopes(request.GetScopes());
+            // Build a fresh principal with user claims only. Reusing the authentication ticket principal would carry
+            // stale token metadata (jti/expiry) into the new access/refresh tokens and fail online validation.
+            var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
+            foreach (var claim in result.Principal.Claims.Where(c => c.Type is Claims.Subject or Claims.Name or Claims.PreferredUsername or Claims.Email or "display_name" or "sid" or "subsystem" or Claims.Role))
+                identity.AddClaim(new Claim(claim.Type, claim.Value));
+            var principal = new ClaimsPrincipal(identity);
+            // Token requests normally carry no scope parameter; keep the scopes granted to the authorization code/refresh token.
+            var requestedScopes = request.GetScopes();
+            principal.SetScopes(requestedScopes.Length > 0 ? requestedScopes : result.Principal.GetScopes());
             foreach (var claim in principal.Claims)
             {
                 claim.SetDestinations(claim.Type switch
                 {
-                    Claims.Subject or Claims.Name or Claims.PreferredUsername or Claims.Email or "sid" or "subsystem" or Claims.Role => [Destinations.AccessToken, Destinations.IdentityToken],
+                    Claims.Subject or Claims.Name or Claims.PreferredUsername or Claims.Email or "display_name" or "sid" or "subsystem" or Claims.Role => [Destinations.AccessToken, Destinations.IdentityToken],
                     _ => [Destinations.AccessToken]
                 });
             }
-            return Results.SignIn(principal, result.Properties, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            // Do not re-use the authorization-code ticket properties: some internal properties are not valid host sign-in parameters.
+            return Results.SignIn(principal, null, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
         return OAuthError("unsupported_grant_type", "The specified grant type is not supported.");
     }

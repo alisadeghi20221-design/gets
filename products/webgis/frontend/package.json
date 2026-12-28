@@ -1,0 +1,39 @@
+{
+  "name": "webgis-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node tests/run-tests.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@ant-design/icons": "6.3.4",
+    "@fontsource-variable/vazirmatn": "6.0.1",
+    "@microsoft/signalr": "10.0.11",
+    "@tanstack/react-query": "5.108.11",
+    "antd": "6.7.5",
+    "i18next": "25.10.10",
+    "jalaali-js": "2.0.1",
+    "ol": "10.11.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-i18next": "16.6.6",
+    "react-router-dom": "7.18.8",
+    "zod": "4.6.7",
+    "zustand": "5.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  },
+  "optionalDependencies": {
+    "@rolldown/binding-win32-x64-msvc": "1.6.0",
+    "lightningcss-win32-x64-msvc": "1.33.0"
+  }
+}

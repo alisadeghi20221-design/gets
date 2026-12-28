@@ -150,7 +150,8 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const returnUrl = params.get('ReturnUrl') || '';
-  const subsystem = 'UAMS';
+  const subsystemParam = params.get('subsystem');
+  const subsystem = subsystemParam && /^[A-Za-z0-9_.-]{1,100}$/.test(subsystemParam) ? subsystemParam : 'UAMS';
   let captchaId = null;
   let challengeId = null;
   let otpExpiresAt = null;

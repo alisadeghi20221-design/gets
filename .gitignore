@@ -8,11 +8,12 @@ dist/
 *.suo
 .env
 .dotnet/
+.tools/
 TestResults/
 playwright-report/
 test-results/
 App_Data/
-data/
+/data/
 logs/
 *.pfx
 *.key

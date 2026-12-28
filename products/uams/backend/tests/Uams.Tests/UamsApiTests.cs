@@ -483,4 +483,77 @@ public sealed class UamsApiTests(UamsApiFixture fixture) : IClassFixture<UamsApi
         using var batchResponse = await anon.Client.SendAsync(batchRequest);
         Assert.Equal(HttpStatusCode.Forbidden, batchResponse.StatusCode);
     }
+
+    [Fact]
+    public async Task WebGis_SubsystemNode_RolesGroupsAndScopedDemoAccess_AreSeededInUams()
+    {
+        var admin = await fixture.AdminSessionAsync();
+        var tree = (await admin.GetJsonAsync("/api/v1/activities/tree")).Json.GetProperty("activities").EnumerateArray().ToList();
+        var webgisRoot = tree.First(a => a.GetProperty("parentId").ValueKind == JsonValueKind.Null && a.GetProperty("subsystemCode").GetString() == "WEBGIS");
+        var webgisActivities = tree.Where(a => a.GetProperty("subsystemId").GetGuid() == webgisRoot.GetProperty("subsystemId").GetGuid()).ToList();
+        var codes = webgisActivities.Select(a => a.GetProperty("code").GetString()).ToHashSet();
+        foreach (var required in new[]
+                 {
+                     "Login", "WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Basemaps", "WebGIS.Map.Print",
+                     "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete",
+                     "WebGIS.Templates.Execute", "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Versioning.Post",
+                     "WebGIS.Network.SetFlow", "WebGIS.Network.Trace", "WebGIS.Administration.Layers",
+                     "WebGIS.Administration.SystemProfile", "WebGIS.Reports.Run", "WebGIS.Dashboards.View",
+                     "WebGIS.Field.Import", "WebGIS.Field.Review", "WebGIS.Overlays.Manage", "WebGIS.Devices.Manage",
+                     "WebGIS.Areas", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
+                 })
+            Assert.Contains(required, codes);
+        Assert.Equal(44, webgisActivities.Count);
+
+        var roles = (await admin.GetJsonAsync("/api/v1/roles?search=WebGIS&pageSize=100")).Json.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("nameEn").GetString()).ToList();
+        Assert.Contains("WebGIS Viewer", roles);
+        Assert.Contains("WebGIS Editor", roles);
+        Assert.Contains("WebGIS Manager", roles);
+        var groups = (await admin.GetJsonAsync("/api/v1/groups?search=WebGIS&pageSize=100")).Json.GetProperty("items").EnumerateArray().Select(g => g.GetProperty("nameEn").GetString()).ToList();
+        Assert.Contains("WebGIS Viewers", groups);
+        Assert.Contains("WebGIS Editors", groups);
+        Assert.Contains("WebGIS Managers", groups);
+
+        // A normal WebGIS viewer can authenticate for the WEBGIS subsystem and gets only viewer-level nodes.
+        // Node grants include descendants for roles, so this also proves no broad branch grant leaked admin rights.
+        var viewer = fixture.NewSession();
+        var login = await viewer.LoginAsync("webgisuser", "WebGis@12345", "WEBGIS");
+        Assert.Equal(200, login.StatusCodeInt);
+        Assert.Equal("webgisuser", login.Json.GetProperty("login").GetProperty("username").GetString());
+        var checks = await viewer.PostJsonAsync("/api/v1/access/check-batch", new
+        {
+            activities = new[]
+            {
+                "WebGIS.Map.View", "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Reports.Run",
+                "WebGIS.Reports.Manage", "WebGIS.Administration.Layers", "WebGIS.Versioning.Post", "WebGIS.Network.Trace", "WebGIS.Network.SetFlow",
+                "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, checks.StatusCode);
+        var decisions = checks.Json.GetProperty("decisions").EnumerateArray().ToDictionary(d => d.GetProperty("activity").GetString()!, d => d.GetProperty("canExecute").GetBoolean());
+        Assert.True(decisions["WebGIS.Map.View"]);
+        Assert.True(decisions["WebGIS.Equipment.View"]);
+        Assert.True(decisions["WebGIS.Reports.Run"]);
+        Assert.True(decisions["WebGIS.Network.Trace"]);
+        Assert.False(decisions["WebGIS.Equipment.Create"]);
+        Assert.False(decisions["WebGIS.Reports.Manage"]);
+        Assert.False(decisions["WebGIS.Administration.Layers"]);
+        Assert.False(decisions["WebGIS.Versioning.Post"]);
+        Assert.False(decisions["WebGIS.Network.SetFlow"]);
+        Assert.True(decisions["WebGIS.Areas.AM-01"]);
+        Assert.False(decisions["WebGIS.Areas.AM-02"]);
+        Assert.False(decisions["WebGIS.Areas.AM-03"]);
+
+        var editor = fixture.NewSession();
+        var editorLogin = await editor.LoginAsync("webgiseditor", "WebGis@12345", "WEBGIS");
+        Assert.Equal(200, editorLogin.StatusCodeInt);
+        var editorChecks = await editor.PostJsonAsync("/api/v1/access/check-batch", new { activities = new[] { "WebGIS.Equipment.Create", "WebGIS.Versioning.Post", "WebGIS.Administration.Layers", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03" } });
+        var editorDecisions = editorChecks.Json.GetProperty("decisions").EnumerateArray().ToDictionary(d => d.GetProperty("activity").GetString()!, d => d.GetProperty("canExecute").GetBoolean());
+        Assert.True(editorDecisions["WebGIS.Equipment.Create"]);
+        Assert.False(editorDecisions["WebGIS.Versioning.Post"]);
+        Assert.False(editorDecisions["WebGIS.Administration.Layers"]);
+        Assert.True(editorDecisions["WebGIS.Areas.AM-01"]);
+        Assert.True(editorDecisions["WebGIS.Areas.AM-02"]);
+        Assert.False(editorDecisions["WebGIS.Areas.AM-03"]);
+    }
 }

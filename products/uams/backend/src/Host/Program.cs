@@ -103,6 +103,9 @@ builder.Services.AddOpenIddict()
             .RegisterScopes("openid", "profile", "email", "offline_access", "uams.api")
             .SetAccessTokenLifetime(TimeSpan.FromMinutes(10))
             .SetRefreshTokenLifetime(TimeSpan.FromHours(12));
+        // A fixed public issuer keeps OIDC tokens valid when services call the internal Docker address.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["Oidc:Issuer"]))
+            options.SetIssuer(builder.Configuration["Oidc:Issuer"]!);
         if (builder.Environment.IsDevelopment())
         {
             options.AddDevelopmentEncryptionCertificate().AddDevelopmentSigningCertificate();
@@ -176,7 +179,10 @@ builder.Services.AddAuthentication(options =>
                 else
                 {
                     var returnUrl = context.Request.PathBase + context.Request.Path + context.Request.QueryString;
-                    context.Response.Redirect("/login?ReturnUrl=" + Uri.EscapeDataString(returnUrl));
+                    var loginUrl = "/login?ReturnUrl=" + Uri.EscapeDataString(returnUrl);
+                    if (context.Properties?.Items.TryGetValue("subsystem", out var subsystem) == true && !string.IsNullOrWhiteSpace(subsystem))
+                        loginUrl += "&subsystem=" + Uri.EscapeDataString(subsystem);
+                    context.Response.Redirect(loginUrl);
                 }
             },
             OnRedirectToAccessDenied = async context =>
@@ -218,6 +224,7 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 if (app.Configuration.GetValue("Database:SeedOnStartup", true))
 {
     await DbSeeder.SeedAsync(app.Services, app.Configuration, app.Environment);
+    await WebGisSeed.SeedAsync(app.Services, app.Configuration, app.Environment);
     await OidcClientSeeder.SeedAsync(app.Services, app.Configuration);
 }
 

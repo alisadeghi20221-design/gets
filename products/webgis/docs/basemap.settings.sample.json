@@ -1,0 +1,135 @@
+{
+  "Basemap": {
+    "ViewCrs": "EPSG:3857",
+    "TileTimeoutMs": 5000,
+    "CapabilitiesTimeoutMs": 10000,
+    "MaxImageBytes": 5242880,
+    "MaxXmlBytes": 2097152,
+    "MaxConcurrentUpstream": 8,
+    "MaxQueuedUpstream": 32,
+    "RetryBaseDelayMs": 60,
+    "AllowPublicConnectionsInDevelopment": false,
+    "SeedLocalFixture": false,
+    "PreviewSigningKey": "",
+    "PreviewReceiptMinutes": 10,
+    "Cache": {
+      "TtlSeconds": 300,
+      "MaxBytes": 67108864
+    },
+    "OperationalTokens": {
+      "RefreshSkewSeconds": 60,
+      "MaxLifetimeHours": 24,
+      "TimeoutMs": 10000
+    },
+    "LocalFixture": {
+      "Enabled": false,
+      "Path": "/__basemap-fixture",
+      "UpstreamKey": ""
+    },
+    "Policies": {
+      "standard": {
+        "Title": "استاندارد نقشه",
+        "RequiredActivities": ["WebGIS.Map.View"],
+        "AllowSharedCache": true
+      }
+    },
+    "Connections": {
+      "org-xyz-example": {
+        "Label": "نمونه اتصال XYZ داخلی",
+        "Protocol": "xyz",
+        "ServiceKind": "organization",
+        "Version": "change-on-deployment",
+        "BaseUrl": "https://tiles.internal.example",
+        "Enabled": true,
+        "PublicNetwork": false,
+        "Xyz": {
+          "Patterns": {
+            "png": {
+              "Title": "PNG",
+              "Template": "/tiles/{z}/{x}/{y}.png",
+              "Format": "image/png"
+            }
+          },
+          "Grids": {
+            "webmercator": {
+              "Title": "WebMercator 256",
+              "Crs": "EPSG:3857",
+              "Origin": [-20037508.342789244, 20037508.342789244],
+              "WorldExtent": [-20037508.342789244, -20037508.342789244, 20037508.342789244, 20037508.342789244],
+              "BaseResolution": 156543.03392804097,
+              "MinZoom": 0,
+              "MaxZoom": 22,
+              "Tms": false,
+              "TileSizes": [[256, 256]]
+            }
+          }
+        },
+        "Auth": {
+          "Mode": "Header",
+          "HeaderName": "X-Internal-Service-Key",
+          "Token": ""
+        }
+      },
+      "org-wmts-example": {
+        "Label": "نمونه اتصال WMTS داخلی",
+        "Protocol": "wmts",
+        "ServiceKind": "organization",
+        "Version": "change-on-deployment",
+        "BaseUrl": "https://gis.internal.example",
+        "Enabled": true,
+        "PublicNetwork": false,
+        "Xyz": {
+          "Patterns": {},
+          "Grids": {}
+        },
+        "Wmts": {
+          "CapabilitiesPath": "/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0",
+          "Mode": "KVP",
+          "KvpPath": "/wmts",
+          "RestPattern": ""
+        },
+        "Auth": {
+          "Mode": "None"
+        }
+      },
+      "operational-example": {
+        "Label": "نمونه سرویس عملیاتی با حساب سرویس",
+        "Protocol": "xyz",
+        "ServiceKind": "operational",
+        "Version": "change-on-deployment",
+        "BaseUrl": "https://ops-tiles.internal.example",
+        "Enabled": true,
+        "PublicNetwork": false,
+        "Xyz": {
+          "Patterns": {
+            "png": {
+              "Title": "PNG",
+              "Template": "/tiles/{z}/{x}/{y}.png",
+              "Format": "image/png"
+            }
+          },
+          "Grids": {
+            "webmercator": {
+              "Title": "WebMercator 256",
+              "Crs": "EPSG:3857",
+              "Origin": [-20037508.342789244, 20037508.342789244],
+              "WorldExtent": [-20037508.342789244, -20037508.342789244, 20037508.342789244, 20037508.342789244],
+              "BaseResolution": 156543.03392804097,
+              "MinZoom": 0,
+              "MaxZoom": 22,
+              "Tms": false,
+              "TileSizes": [[256, 256]]
+            }
+          }
+        },
+        "Auth": {
+          "Mode": "OAuthClientCredentials",
+          "TokenPath": "/oauth2/token",
+          "ClientId": "",
+          "ClientSecret": "",
+          "Scope": ""
+        }
+      }
+    }
+  }
+}

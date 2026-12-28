@@ -47,6 +47,8 @@ public sealed class OutboxPublisherService(
     IConfiguration configuration,
     ILogger<OutboxPublisherService> logger) : BackgroundService
 {
+    private static readonly JsonSerializerOptions EnvelopeJsonOptions = new(JsonSerializerDefaults.Web);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
@@ -95,14 +97,15 @@ public sealed class OutboxPublisherService(
                     evt.EventId, evt.Type, evt.SchemaVersion, evt.OccurredAtUtc, evt.CorrelationId,
                     evt.AggregateId, evt.Sequence, payload = JsonDocument.Parse(evt.PayloadJson).RootElement
                 };
+                var body = JsonSerializer.Serialize(envelope, EnvelopeJsonOptions);
                 using var request = new HttpRequestMessage(HttpMethod.Post, target)
                 {
-                    Content = new StringContent(JsonSerializer.Serialize(envelope), Encoding.UTF8, "application/json")
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
                 };
                 var secret = configuration["Integration:OutboxHmacSecret"];
                 if (!string.IsNullOrWhiteSpace(secret))
                 {
-                    request.Headers.Add("X-Uams-Signature", Common.SecurityHashing.Hmac(JsonSerializer.Serialize(envelope), secret));
+                    request.Headers.Add("X-Uams-Signature", Common.SecurityHashing.Hmac(body, secret));
                 }
                 using var response = await httpClientFactory.CreateClient("outbox").SendAsync(request, ct);
                 if (!response.IsSuccessStatusCode)

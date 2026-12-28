@@ -1,0 +1,489 @@
+openapi: 3.0.3
+info:
+  title: WebGIS Basemap Management Module API
+  version: 1.0.0
+  description: >
+    Same-origin WebGIS BFF endpoints for the Basemap module (BASEMAP.md v1.0).
+    Authentication/session is the existing WebGIS cookie + UAMS online authorization.
+    Mutating requests require X-CSRF-Token and admin mutations on an existing source
+    require If-Match. Error responses use Problem Details with code and correlationId.
+servers:
+  - url: /api/webgis/v1
+security:
+  - cookieAuth: []
+paths:
+  /basemaps:
+    get:
+      summary: Authorized active basemap catalog
+      responses:
+        '200':
+          description: Sorted authorized active basemaps with no upstream URL or secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/BasemapCatalogItem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /basemaps/{id}/r/{revision}/tiles/{level}/{x}/{y}:
+    get:
+      summary: Authorized server-side tile gateway
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: revision, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: level, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: y, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Validated image tile
+          headers:
+            Cache-Control: { schema: { type: string, example: 'private, no-store' } }
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        '204': { description: Confirmed no-data response from upstream }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+        '504': { $ref: '#/components/responses/Problem' }
+  /print/plan:
+    post:
+      summary: Prepare a secure print plan with revalidated attribution and print permission
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrintPlanRequest' }
+      responses:
+        '200':
+          description: Print plan from server-validated source or explicit no-basemap plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintPlan' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps:
+    get:
+      summary: Management list
+      responses:
+        '200':
+          description: List of basemap sources with state and evidence summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { type: object } }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Create a draft source
+      parameters:
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BasemapWriteRequest' }
+      responses:
+        '201':
+          description: Created draft detail
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/connections:
+    get:
+      summary: Allowed connection aliases and policies (sanitized)
+      responses:
+        '200':
+          description: Safe metadata only, no URLs/secrets
+          content:
+            application/json:
+              schema: { type: object }
+        '403': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/metrics:
+    get:
+      summary: Basemap gateway/cache metrics snapshot
+      responses:
+        '200':
+          description: Counts, hit ratio, p95 cold/warm latency, errors, queue and cache size
+          content:
+            application/json:
+              schema: { type: object }
+        '403': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/discover:
+    post:
+      summary: Discover allowed patterns/grids (XYZ) or parse WMTS capabilities server-side
+      parameters:
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [connectionKey]
+              properties:
+                connectionKey: { type: string }
+      responses:
+        '200':
+          description: Normalized discovery options without XML or upstream URLs
+          content:
+            application/json:
+              schema: { type: object }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+        '504': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}:
+    get:
+      summary: Get safe source configuration + ETag
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+      responses:
+        '200':
+          description: Detail with live/latest/draft revisions and evidence
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/draft:
+    put:
+      summary: Create a new immutable draft revision snapshot
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BasemapWriteRequest' }
+      responses:
+        '200':
+          description: Updated detail and new ETag; evidence reset
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/test:
+    post:
+      summary: Run connection/grid/sample-image test and save evidence
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevisionRequest' }
+      responses:
+        '200':
+          description: Test result (passed true/false) with new source ETag
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestResult' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/preview/{revision}/{level}/{x}/{y}:
+    get:
+      summary: Fetch uncached preview tile bytes and receive a bound preview receipt header
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { name: revision, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: level, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: y, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Preview image; receipt is in X-Basemap-Preview-Receipt
+          headers:
+            X-Basemap-Preview-Receipt: { schema: { type: string } }
+            Cache-Control: { schema: { type: string, example: 'private, no-store' } }
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+        '504': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/confirm-preview:
+    post:
+      summary: Confirm preview receipt for the acting manager and current fingerprint
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, previewReceipt]
+              properties:
+                revision: { type: integer, format: int64 }
+                previewReceipt: { type: string }
+      responses:
+        '200':
+          description: Detail with preview evidence and new ETag
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/publish:
+    post:
+      summary: Transactionally publish a tested, preview-confirmed draft revision
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevisionRequest' }
+      responses:
+        '200':
+          description: Published detail and new ETag; catalog change broadcast
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/disable:
+    post:
+      summary: Immediately disable a source (including cached reads)
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      responses:
+        '200':
+          description: Disabled detail and new ETag
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /admin/basemaps/{id}/archive:
+    post:
+      summary: Logically archive a source without deleting history or user profiles
+      parameters:
+        - { $ref: '#/components/parameters/SourceId' }
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { $ref: '#/components/parameters/CsrfHeader' }
+      responses:
+        '200':
+          description: Archived detail and new ETag
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BasemapAdminDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: webgis.auth
+  parameters:
+    SourceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Strong ETag from last read/mutation; mismatch or absence returns 412
+      schema: { type: string, example: '"3"' }
+    CsrfHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Double-submit token matching webgis_csrf cookie
+      schema: { type: string }
+  headers:
+    ETag:
+      description: New source row version
+      schema: { type: string, example: '"4"' }
+  responses:
+    Problem:
+      description: RFC7807-style safe error with code and correlationId
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        detail: { type: string }
+        status: { type: integer }
+        code: { type: string }
+        traceId: { type: string }
+        correlationId: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+    BasemapCatalogLevel:
+      type: object
+      required: [level, resolution, origin, tileSize, matrixSize, limits]
+      properties:
+        level: { type: integer }
+        resolution: { type: number, format: double }
+        origin: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+        tileSize: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
+        matrixSize: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }
+        limits: { type: array, items: { type: integer }, minItems: 4, maxItems: 4 }
+    BasemapCatalogItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        revision: { type: integer, format: int64 }
+        title: { type: string }
+        sortOrder: { type: integer }
+        protocol: { type: string, enum: [xyz, wmts] }
+        crs: { type: string, example: EPSG:3857 }
+        extent: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+        levels: { type: array, items: { $ref: '#/components/schemas/BasemapCatalogLevel' } }
+        attribution: { type: string }
+        allowPrint: { type: boolean }
+    BasemapWriteRequest:
+      type: object
+      additionalProperties: false
+      required: [title, sortOrder, protocol, connectionKey, attribution, policyKey, extent, options]
+      properties:
+        title: { type: string, maxLength: 200 }
+        sortOrder: { type: integer }
+        protocol: { type: string, enum: [xyz, wmts] }
+        connectionKey: { type: string }
+        attribution: { type: string, maxLength: 500 }
+        policyKey: { type: string }
+        allowCache: { type: boolean }
+        allowPrint: { type: boolean }
+        extent: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+        options:
+          type: object
+          description: >
+            Strict protocol whitelist. XYZ: patternKey, gridKey, minZoom, maxZoom, tileSize.
+            WMTS: layer, style, format, matrixSet. URLs, credentials, headers and arbitrary grid overrides are rejected.
+    RevisionRequest:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, format: int64 }
+    PrintPlanRequest:
+      type: object
+      additionalProperties: false
+      required: [extent, crs]
+      properties:
+        basemapId: { type: string, format: uuid, nullable: true }
+        basemapRevision: { type: integer, format: int64, nullable: true }
+        extent: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+        crs: { type: string }
+        confirmWithoutBasemap: { type: boolean, default: false }
+    PrintPlan:
+      type: object
+      properties:
+        basemap:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            revision: { type: integer, format: int64 }
+            attribution: { type: string }
+        basemapOmitted: { type: boolean }
+        warning: { type: string, nullable: true }
+        extent: { type: array, items: { type: number } }
+        crs: { type: string }
+        generatedAtUtc: { type: string, format: date-time }
+    TestResult:
+      type: object
+      properties:
+        passed: { type: boolean }
+        code: { type: string }
+        detail: { type: string }
+        testedAtUtc: { type: string, format: date-time }
+        revision: { type: integer, format: int64 }
+        fingerprint: { type: string }
+        connectionVersion: { type: string, nullable: true }
+    BasemapAdminDetail:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [draft, active, disabled, archived] }
+        publishedRevision: { type: integer, format: int64, nullable: true }
+        rowVersion: { type: integer, format: int64 }
+        etag: { type: string }
+        createdAtUtc: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        updatedAtUtc: { type: string, format: date-time }
+        updatedBy: { type: string, format: uuid }
+        liveRevision: { type: object, nullable: true }
+        latestRevision: { type: object, nullable: true }
+        draft:
+          type: object
+          nullable: true
+          properties:
+            proposedRevision: { type: integer, format: int64 }
+            revision: { type: object }
+            lastTest: { type: object, nullable: true }
+            lastPreview: { type: object, nullable: true }
