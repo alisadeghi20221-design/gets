@@ -43,7 +43,7 @@ import { defaults as defaultControls, OverviewMap, ScaleLine } from 'ol/control'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import { api, buildQuery, uploadApi } from '../api';
-import type { BasemapCatalogResponse, Catalog, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
+import type { AreaInfo, BasemapCatalogResponse, Catalog, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
 import { PERM } from '../types';
 import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } from '../utils';
 import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
@@ -168,6 +168,8 @@ export default function MapPage() {
   const [basemapError, setBasemapError] = useState(false);
   const [hiddenBasemapKeys, setHiddenBasemapKeys] = useState<string[]>(() => readLocal('webgis.hiddenBasemaps', []));
   const [layerPrefs, setLayerPrefs] = useState<Record<string, LayerPref>>(() => readLocal('webgis.layerPrefs', {}));
+  const [areaLayerVisibility, setAreaLayerVisibility] = useState<Record<string, boolean>>(() => readLocal('webgis.areaLayerVisibility', {}));
+  const [collapsedAreas, setCollapsedAreas] = useState<Record<string, boolean>>({});
   const [externalPrefs, setExternalPrefs] = useState<ExternalLayerPref[]>(() => readLocal('webgis.externalPrefs', []));
   const [removedExternalIds, setRemovedExternalIds] = useState<string[]>(() => readLocal('webgis.removedExternalIds', []));
   const [uploadingExternal, setUploadingExternal] = useState(false);
@@ -247,6 +249,7 @@ export default function MapPage() {
   const catalogQuery = useQuery({ queryKey: ['catalog'], queryFn: () => api<Catalog>('/api/v1/catalog') });
   const featuresQuery = useQuery({ queryKey: ['features', 'default'], queryFn: () => api<FeatureCollection>(`/api/v1/features${buildQuery({ bbox: '-180,-90,180,90' })}`) });
   const basemapsQuery = useQuery({ queryKey: ['basemaps'], queryFn: () => api<BasemapCatalogResponse>('/api/webgis/v1/basemaps') });
+  const areasQuery = useQuery({ queryKey: ['areas'], queryFn: () => api<{ items: AreaInfo[] }>('/api/v1/areas') });
   const profilesQuery = useQuery({ queryKey: ['profiles'], queryFn: () => api<{ items: MapProfile[] }>('/api/v1/profiles'), enabled: canProfiles });
   const catalog = catalogQuery.data;
   const features = featuresQuery.data?.features ?? [];
@@ -254,6 +257,8 @@ export default function MapPage() {
   const layerById = useMemo(() => new Map(layers.map((layer) => [layer.id, layer])), [layers]);
   const typeById = useMemo(() => new Map((catalog?.entityTypes ?? []).map((type) => [type.id, type])), [catalog]);
   const orgBasemaps = useMemo(() => [...(basemapsQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [basemapsQuery.data]);
+  const areas = useMemo(() => [...(areasQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [areasQuery.data]);
+  const areaById = useMemo(() => new Map(areas.map((area) => [area.id, area])), [areas]);
   const profiles = profilesQuery.data?.items ?? [];
   const ownProfiles = profiles.filter((p) => p.isOwner && !p.isSystem);
   const systemProfile = profiles.find((p) => p.isSystem) ?? null;
@@ -281,7 +286,7 @@ export default function MapPage() {
   const visibleDefects = useMemo(() => filterDefects(monitoring, monitorDisplay.spatialDefectFilter), [monitoring, monitorDisplay.spatialDefectFilter]);
 
   const styleRef = useRef<any>({});
-  styleRef.current = { layerById, typeById, layerPrefs, thematicEnabled: thematicState.enabled, thematicColors: thematicResult.colors, externalIds, externalPrefs, selectedFeatureId, searchResultIds, searchMode, language, selectedDraftIds };
+  styleRef.current = { layerById, typeById, layerPrefs, areaById, areaLayerVisibility, thematicEnabled: thematicState.enabled, thematicColors: thematicResult.colors, externalIds, externalPrefs, selectedFeatureId, searchResultIds, searchMode, language, selectedDraftIds };
   const clickRef = useRef<any>({});
   clickRef.current = { entryTool, bottomTab, searchMode, searchResultIds, externalIds, monitorDisplay, language };
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -359,6 +364,8 @@ export default function MapPage() {
     if (s.externalIds.has(layerId)) { const ext = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId); if (!ext) return undefined; }
     if (s.searchMode === 'filter' && s.searchResultIds && !s.searchResultIds.includes(String(feature.getId()))) return undefined;
     const pref: LayerPref = s.layerPrefs[layerId] ?? {}; if (pref.visible === false) return undefined;
+    const featureArea = feature.get('areaId') ? s.areaById.get(String(feature.get('areaId'))) : undefined;
+    if (featureArea && s.areaLayerVisibility[`${featureArea.code}:${layer.code}`] === false) return undefined;
     const opacity = pref.opacity ?? 1;
     const rich = styleWithDefaults({ ...(layer.style ?? {}), ...(pref.style ?? {}) });
     const extColor = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId)?.color as string | undefined;
@@ -584,7 +591,7 @@ export default function MapPage() {
     if (!initialFitDoneRef.current && map.size > 0) { initialFitDoneRef.current = true; fitAllFeatures(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [features]);
-  useEffect(() => { mainLayerRef.current?.changed(); }, [layerPrefs, thematicResult, selectedFeatureId, searchResultIds, searchMode, externalPrefs, externalIds, language]);
+  useEffect(() => { mainLayerRef.current?.changed(); }, [layerPrefs, areaLayerVisibility, areas, thematicResult, selectedFeatureId, searchResultIds, searchMode, externalPrefs, externalIds, language]);
   useEffect(() => {
     const source = draftSourceRef.current; if (!source) return; source.clear(); const next = new Map<string, Feature<Geometry>>();
     for (const draft of drafts) {
@@ -624,6 +631,7 @@ export default function MapPage() {
 
   // Local persistence effects.
   useEffect(() => { writeLocal('webgis.layerPrefs', layerPrefs); }, [layerPrefs]);
+  useEffect(() => { writeLocal('webgis.areaLayerVisibility', areaLayerVisibility); }, [areaLayerVisibility]);
   useEffect(() => { writeLocal('webgis.externalPrefs', externalPrefs); }, [externalPrefs]);
   useEffect(() => { writeLocal('webgis.removedExternalIds', removedExternalIds); }, [removedExternalIds]);
   useEffect(() => { writeLocal('webgis.hiddenBasemaps', hiddenBasemapKeys); }, [hiddenBasemapKeys]);
@@ -713,7 +721,7 @@ export default function MapPage() {
       const geom = evt.feature.getGeometry(); if (!geom) return;
       if (measureMode === 'distance') {
         const meters = getLength(geom as LineString, { projection: 'EPSG:3857' });
-        const text = language === 'en' ? `Distance: ${meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`}` : `Ùاصله: ${meters >= 1000 ? `${(meters / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 2 })} کیلومتر` : `${Math.round(meters).toLocaleString('fa-IR')} متر`}`;
+        const text = language === 'en' ? `Distance: ${meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`}` : `فاصله: ${meters >= 1000 ? `${(meters / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 2 })} کیلومتر` : `${Math.round(meters).toLocaleString('fa-IR')} متر`}`;
         setMeasureText(text); message.info(text);
       } else {
         const [lon, lat] = toLonLat((geom as Point).getCoordinates()); const coord = (geom as Point).getCoordinates();
@@ -771,7 +779,7 @@ export default function MapPage() {
     const style: Record<string, LayerStyle> = {}; const opacity: Record<string, number> = {}; const labels: Record<string, LabelConfig> = {}; const tooltipFields: Record<string, string[]> = {};
     for (const [id, pref] of Object.entries(layerPrefs)) { if (pref.style) style[id] = pref.style; if (typeof pref.opacity === 'number') opacity[id] = pref.opacity; if (pref.label) labels[id] = pref.label; if (pref.tooltipFields) tooltipFields[id] = pref.tooltipFields; }
     const thematic: ThematicConfig | null = thematicState.enabled && thematicState.field1 ? { field1: thematicState.field1, field2: thematicState.field2 } : null;
-    return { version: 1, center: [lon, lat], zoom: view.getZoom() ?? DEFAULT_VIEW.zoom, rotation: view.getRotation(), extent: extent?.map((n) => Number(n.toFixed(7))), basemapKey, basemapId: basemapKey.startsWith('org:') ? basemapKey.slice(4) : null, layerIds: layers.map((l) => l.id), visibility, hiddenLayerCodes, style, opacity, labels, tooltipFields, thematic, monitoring: monitorDisplay };
+    return { version: 1, center: [lon, lat], zoom: view.getZoom() ?? DEFAULT_VIEW.zoom, rotation: view.getRotation(), extent: extent?.map((n) => Number(n.toFixed(7))), basemapKey, basemapId: basemapKey.startsWith('org:') ? basemapKey.slice(4) : null, layerIds: layers.map((l) => l.id), visibility, areaLayerVisibility, hiddenLayerCodes, style, opacity, labels, tooltipFields, thematic, monitoring: monitorDisplay };
   };
   const applyProfile = (profile: MapProfile) => {
     const map = mapRef.current; if (!map) return; const content = parseProfileContent(profile.content); const view = map.getView();
@@ -787,7 +795,8 @@ export default function MapPage() {
       if (content.opacity && typeof content.opacity[layer.id] === 'number') pref.opacity = content.opacity[layer.id]; if (content.labels && content.labels[layer.id]) pref.label = content.labels[layer.id]; if (content.tooltipFields && Array.isArray(content.tooltipFields[layer.id])) pref.tooltipFields = content.tooltipFields[layer.id];
       if (Object.keys(pref).length > 0) nextPrefs[layer.id] = pref;
     }
-    setLayerPrefs(nextPrefs); setThematicState((prev) => content.thematic ? { enabled: true, layerId: null, field1: content.thematic!.field1, field2: content.thematic!.field2 ?? null } : { ...prev, enabled: false });
+    setLayerPrefs(nextPrefs); setAreaLayerVisibility(content.areaLayerVisibility && typeof content.areaLayerVisibility === 'object' ? content.areaLayerVisibility : {});
+    setThematicState((prev) => content.thematic ? { enabled: true, layerId: null, field1: content.thematic!.field1, field2: content.thematic!.field2 ?? null } : { ...prev, enabled: false });
     if (content.monitoring) setMonitorDisplay((prev) => ({ ...prev, ...content.monitoring })); setActiveProfileId(profile.id); initialFitDoneRef.current = true;
   };
   const saveProfileNow = async () => {
@@ -922,7 +931,12 @@ export default function MapPage() {
       const kmlLayers: KmlLayerInput[] = [];
       for (const layer of orgLayers.concat(externalLayers.map((e) => e.layer))) {
         if (layerPrefs[layer.id]?.visible === false) continue; if (externalIds.has(layer.id) && !externalPrefs.some((p) => p.layerId === layer.id)) continue;
-        const layerFeatures = features.filter((f) => f.properties.layerId === layer.id && f.geometry && !(searchMode === 'filter' && searchResultIds && !searchResultIds.includes(f.id))); if (layerFeatures.length === 0) continue;
+        const layerFeatures = features.filter((f) => {
+          if (f.properties.layerId !== layer.id || !f.geometry) return false;
+          const featureArea = f.properties.areaId ? areaById.get(f.properties.areaId) : undefined;
+          if (featureArea && areaLayerVisibility[`${featureArea.code}:${layer.code}`] === false) return false;
+          return !(searchMode === 'filter' && searchResultIds && !searchResultIds.includes(f.id));
+        }); if (layerFeatures.length === 0) continue;
         kmlLayers.push({ id: layer.id, title: layer.title, color: styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) }), features: layerFeatures.map((f) => ({ geometry: f.geometry, properties: { businessCode: f.properties.businessCode, state: f.properties.state, area: f.properties.areaTitle, layer: layer.title, ...(f.properties.attrs ?? {}) } })) });
       }
       if (drafts.length > 0) kmlLayers.push({ id: 'entry-drafts', title: t('map.entry.queue'), color: '#d97706', features: drafts.map((d) => ({ geometry: d.geometry, properties: { name: d.name, changeType: d.changeType, businessCode: d.name } })) });
@@ -1041,6 +1055,25 @@ export default function MapPage() {
   const panelTitle: Record<PanelKey, string> = {
     layers: t('map.panelLayers'), basemap: t('map.basemap.title'), search: t('map.panelSearch'), style: t('map.panelStyle'), thematic: t('map.panelThematic'),
     profiles: t('map.panelProfiles'), external: t('map.panelExternal'), coords: t('map.panelCoords'), print: t('map.panelPrint'),
+  };
+  const isLayerVisibleInArea = (layer: LayerDef, area: AreaInfo) => layerPrefs[layer.id]?.visible !== false && areaLayerVisibility[`${area.code}:${layer.code}`] !== false;
+  const isLayerVisibleAnywhere = (layer: LayerDef) => {
+    const relevantAreas = areas.filter((area) => features.some((f) => f.properties.areaId === area.id && f.properties.layerId === layer.id));
+    if (relevantAreas.length > 0) return relevantAreas.some((area) => isLayerVisibleInArea(layer, area));
+    return layerPrefs[layer.id]?.visible !== false;
+  };
+  const areaGroups = areas.map((area) => ({
+    area,
+    layers: orgLayers.map((layer) => ({ layer, count: features.filter((f) => f.properties.areaId === area.id && f.properties.layerId === layer.id).length }))
+      .filter((entry) => entry.count > 0 || features.length === 0),
+  })).filter((group) => group.layers.length > 0);
+  const toggleAreaVisibility = (area: AreaInfo, groupLayers: LayerDef[], checked: boolean) => {
+    setAreaLayerVisibility((prev) => { const next = { ...prev }; for (const layer of groupLayers) next[`${area.code}:${layer.code}`] = checked; return next; });
+    if (checked) setLayerPrefs((prev) => { const next = { ...prev }; for (const layer of groupLayers) if (next[layer.id]?.visible === false) next[layer.id] = { ...next[layer.id], visible: true }; return next; });
+  };
+  const toggleAreaLayerVisibility = (area: AreaInfo, layer: LayerDef, checked: boolean) => {
+    setAreaLayerVisibility((prev) => ({ ...prev, [`${area.code}:${layer.code}`]: checked }));
+    if (checked && layerPrefs[layer.id]?.visible === false) updateLayerPref(layer.id, { visible: true });
   };
   const choosePanel = (key: PanelKey) => setPanel((prev) => prev === key ? null : key);
   const toggleBottom = (tab: Exclude<BottomTab, null>) => setBottomTab((prev) => prev === tab ? null : tab);
@@ -1392,34 +1425,57 @@ export default function MapPage() {
           {panel === 'layers' ? (
             <div className="panel-stack">
               <Alert type="info" showIcon title={t('map.savedLocal')} />
-              <div className="panel-section-title">{t('map.layers.base')}</div>
-              {orgLayers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : orgLayers.map((layer) => {
-                const visible = layerPrefs[layer.id]?.visible !== false;
-                const count = features.filter((f) => f.properties.layerId === layer.id).length;
-                const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
+              <div className="panel-section-title">{t('map.layers.areasTitle')} <Tag color="cyan">{areas.length}</Tag></div>
+              {areaGroups.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : areaGroups.map(({ area, layers: areaLayers }) => {
+                const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
+                const allChecked = checks.length > 0 && checks.every(Boolean);
+                const someChecked = checks.some(Boolean) && !allChecked;
+                const total = areaLayers.reduce((sum, item) => sum + item.count, 0);
+                const collapsed = collapsedAreas[area.id] === true;
                 return (
-                  <div key={layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
-                    <div className="layer-pref-head">
-                      <Checkbox checked={visible} onChange={(e) => updateLayerPref(layer.id, { visible: e.target.checked })} aria-label={`${t('map.layers.toggle')} ${layer.title}`} />
-                      <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
-                      <span className="layer-pref-title">{layer.title}</span>
-                      <span className="layer-pref-count">{count}</span>
-                      {targetLayerId === layer.id ? <Tag color="cyan">{t('map.layers.target')}</Tag> : <Button size="small" type="text" onClick={() => setTargetLayerId(layer.id)}>{t('map.layers.target')}</Button>}
+                  <div key={area.id} className="area-tree-group">
+                    <div className="area-tree-head">
+                      <Checkbox checked={allChecked} indeterminate={someChecked} onChange={(e) => toggleAreaVisibility(area, areaLayers.map((item) => item.layer), e.target.checked)} aria-label={t('map.layers.toggleArea') + ' ' + area.title} />
+                      <button type="button" className="area-tree-toggle" onClick={() => setCollapsedAreas((prev) => ({ ...prev, [area.id]: !collapsed }))} aria-expanded={!collapsed} aria-label={area.title}>
+                        <RightOutlined className={collapsed ? '' : 'open'} />
+                      </button>
+                      <span className="area-tree-title">{area.title}</span>
+                      <Tag color="cyan" className="area-tree-code">{area.code}</Tag>
+                      <span className="area-tree-count">{language === 'en' ? total : total.toLocaleString('fa-IR')}</span>
                     </div>
-                    <div className="layer-opacity-row">
-                      <span>{t('map.layers.opacity')}</span>
-                      <Slider min={0.1} max={1} step={0.05} value={layerPrefs[layer.id]?.opacity ?? 1} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={`${t('map.layers.opacity')} ${layer.title}`} />
-                      <b>{Math.round((layerPrefs[layer.id]?.opacity ?? 1) * 100)}%</b>
-                      <Tooltip title={t('map.layers.symbology')}>
-                        <Button
-                          type="text" size="small" className="layer-style-trigger" icon={<BgColorsOutlined />}
-                          aria-label={`${t('map.layers.symbology')} — ${layer.title}`}
-                          onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}
-                        >
-                          {t('map.layers.symbology')}
-                        </Button>
-                      </Tooltip>
-                    </div>
+                    {!collapsed ? (
+                      <div className="area-tree-children">
+                        {areaLayers.map(({ layer, count }) => {
+                          const visible = isLayerVisibleInArea(layer, area);
+                          const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
+                          return (
+                            <div key={area.id + '-' + layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
+                              <div className="layer-pref-head">
+                                <Checkbox checked={visible} onChange={(e) => toggleAreaLayerVisibility(area, layer, e.target.checked)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`} />
+                                <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
+                                <span className="layer-pref-title">{layer.title}</span>
+                                <span className="layer-pref-count">{language === 'en' ? count : count.toLocaleString('fa-IR')}</span>
+                                {targetLayerId === layer.id ? <Tag color="cyan">{t('map.layers.target')}</Tag> : <Button size="small" type="text" onClick={() => setTargetLayerId(layer.id)}>{t('map.layers.target')}</Button>}
+                              </div>
+                              <div className="layer-opacity-row">
+                                <span>{t('map.layers.opacity')}</span>
+                                <Slider min={0.1} max={1} step={0.05} value={layerPrefs[layer.id]?.opacity ?? 1} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={t('map.layers.opacity') + ' ' + layer.title} />
+                                <b>{Math.round((layerPrefs[layer.id]?.opacity ?? 1) * 100)}%</b>
+                                <Tooltip title={t('map.layers.symbology')}>
+                                  <Button
+                                    type="text" size="small" className="layer-style-trigger" icon={<BgColorsOutlined />}
+                                    aria-label={t('map.layers.symbology') + ' - ' + layer.title}
+                                    onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}
+                                  >
+                                    {t('map.layers.symbology')}
+                                  </Button>
+                                </Tooltip>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -1433,7 +1489,7 @@ export default function MapPage() {
               ))}
               <div className="panel-section-title">{t('map.layers.legend')}</div>
               <div className="legend-grid">
-                {orgLayers.concat(externalLayers.map((e) => e.layer)).filter((l) => layerPrefs[l.id]?.visible !== false).map((l) => {
+                {[...orgLayers.filter(isLayerVisibleAnywhere), ...externalLayers.map((e) => e.layer).filter((l) => layerPrefs[l.id]?.visible !== false)].map((l) => {
                   const color = externalPrefs.find((p) => p.layerId === l.id)?.color ?? styleColor({ ...(l.style ?? {}), ...(layerPrefs[l.id]?.style ?? {}) });
                   return <div className="legend-item" key={l.id}><span className={`legend-swatch legend-${l.geometryKind.toLowerCase()}`} style={{ color, background: l.geometryKind === 'Point' ? color : undefined, borderColor: color }} />{l.title}</div>;
                 })}

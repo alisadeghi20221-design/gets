@@ -392,6 +392,8 @@ export interface MapProfileContent {
   hiddenLayerCodes?: string[];
   layerIds?: string[];
   visibility?: Record<string, boolean>;
+  /** Per area+layer visibility overrides keyed by `<areaCode>:<layerCode>`. */
+  areaLayerVisibility?: Record<string, boolean>;
   style?: Record<string, LayerStyle>;
   opacity?: Record<string, number>;
   labels?: Record<string, import('./map/clientTypes').LabelConfig>;
