@@ -119,5 +119,7 @@ public static class DbSeeder
             await db.SaveChangesAsync();
             logger.LogInformation("Seeded super admin account {Username}", adminUsername);
         }
+
+        await WebGisPermissionSeed.SeedAsync(db);
     }
 }
