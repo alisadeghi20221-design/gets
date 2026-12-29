@@ -48,6 +48,7 @@ import { PERM } from '../types';
 import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } from '../utils';
 import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
 import { createBasemapTileLayer, type BasemapTileHandle } from '../components/basemapTiles';
+import LayerAttributeTable from '../components/LayerAttributeTable';
 import { SEARCH_OPERATOR_LABELS, getSearchFields, operatorsForField, runAdvancedSearch, runSimpleSearch, type SearchFieldMeta, type SearchOperator } from '../searchLogic';
 import { buildMapPdf, jpegBytesFromDataUrl, pdfFilename } from '../pdfExport';
 import {
@@ -70,7 +71,7 @@ const BUILTIN_LABELS: Record<string, { fa: string; en: string }> = {
   layerTitle: { fa: 'لایه', en: 'Layer' }, typeTitle: { fa: 'نوع عارضه', en: 'Asset type' }, revision: { fa: 'بازنگری', en: 'Revision' },
 };
 type PanelKey = 'layers' | 'basemap' | 'search' | 'style' | 'thematic' | 'profiles' | 'external' | 'coords' | 'print';
-type BottomTab = 'entry' | 'monitor' | 'results' | null;
+type BottomTab = 'entry' | 'monitor' | 'results' | 'table' | null;
 type EntryTool = 'select' | EntryDrawMode | 'editVertex' | 'move';
 type MonitorTool = 'drawVisit' | 'drawGps' | null;
 type Condition = { id: string; layerId: string; fieldKey: string; operator: SearchOperator; value: string };
@@ -164,6 +165,7 @@ export default function MapPage() {
   }, []);
   const [panel, setPanel] = useState<PanelKey | null>(null);
   const [bottomTab, setBottomTab] = useState<BottomTab>(null);
+  const [tableLayerId, setTableLayerId] = useState<string | null>(null);
   const [basemapKey, setBasemapKey] = useState<string>(() => { try { return localStorage.getItem('webgis.lastBasemapKey') || DEFAULT_BASEMAP_KEY; } catch { return DEFAULT_BASEMAP_KEY; } });
   const [basemapError, setBasemapError] = useState(false);
   const [hiddenBasemapKeys, setHiddenBasemapKeys] = useState<string[]>(() => readLocal('webgis.hiddenBasemaps', []));
@@ -1077,6 +1079,12 @@ export default function MapPage() {
   };
   const choosePanel = (key: PanelKey) => setPanel((prev) => prev === key ? null : key);
   const toggleBottom = (tab: Exclude<BottomTab, null>) => setBottomTab((prev) => prev === tab ? null : tab);
+  const tableLayers = [...orgLayers, ...externalLayers.map((entry) => entry.layer)];
+  const openLayerTable = (layerId: string) => {
+    setTableLayerId(layerId);
+    setBottomTab('table');
+    setPanel(null);
+  };
   const chooseEntryTool = (tool: EntryTool) => {
     if (scaleLockedNow && tool !== 'select') { message.warning(t('map.entry.locked', { min: scaleLock.minZoom, max: scaleLock.maxZoom })); return; }
     setMeasureMode(null); setRectZoomActive(false); setEntryTool(tool);
@@ -1237,12 +1245,13 @@ export default function MapPage() {
           </div>
 
           {bottomTab ? (
-            <section className={`map-bottom-dock bottom-dock--${bottomTab}`} aria-label={bottomTab === 'entry' ? t('map.entry.title') : bottomTab === 'monitor' ? t('map.monitor.title') : t('map.search.results')}>
+            <section className={`map-bottom-dock bottom-dock--${bottomTab}`} aria-label={bottomTab === 'entry' ? t('map.entry.title') : bottomTab === 'monitor' ? t('map.monitor.title') : bottomTab === 'table' ? t('map.attributeTable.title') : t('map.search.results')}>
               <div className="dock-head">
                 <div className="dock-tabs">
                   <button type="button" className={bottomTab === 'entry' ? 'active' : ''} onClick={() => setBottomTab('entry')}><NodeIndexOutlined /> {t('map.entry.title')}</button>
                   <button type="button" className={bottomTab === 'monitor' ? 'active' : ''} onClick={() => setBottomTab('monitor')}><AimOutlined /> {t('map.monitor.title')}</button>
                   <button type="button" className={bottomTab === 'results' ? 'active' : ''} onClick={() => setBottomTab('results')}><TableOutlined /> {t('map.search.results')} {searchResultIds ? <span className="dock-count">{searchResultFeatures.length}</span> : null}</button>
+                  {tableLayerId ? <button type="button" className={bottomTab === 'table' ? 'active' : ''} onClick={() => setBottomTab('table')}><TableOutlined /> {t('map.attributeTable.title')}</button> : null}
                 </div>
                 <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t('common.close')} onClick={() => { setBottomTab(null); setMonitorTool(null); setEntryTool('select'); }} />
               </div>
@@ -1413,6 +1422,28 @@ export default function MapPage() {
                   </div>
                 </div>
               ) : null}
+
+              {bottomTab === 'table' ? (
+                <div className="dock-body table-dock-body">
+                  <LayerAttributeTable
+                    layers={tableLayers}
+                    selectedLayerId={tableLayerId}
+                    onLayerChange={(layerId) => setTableLayerId(layerId)}
+                    features={features}
+                    typeById={typeById}
+                    language={language}
+                    onFeatureClick={(featureId) => {
+                      setSelectedFeatureId(featureId);
+                      fitFeatureIds([featureId], 17, 300);
+                      const feature = featureMapRef.current.get(featureId);
+                      const center = feature ? featureCenter3857(feature) : null;
+                      const pixel = center ? mapRef.current?.getPixelFromCoordinate(center) : null;
+                      setIdentify({ featureId, pixel: (pixel as [number, number]) ?? [360, 160] });
+                      setMonitorPopup(null);
+                    }}
+                  />
+                </div>
+              ) : null}
             </section>
           ) : null}
         </div>
@@ -1426,6 +1457,7 @@ export default function MapPage() {
             <div className="panel-stack">
               <Alert type="info" showIcon title={t('map.savedLocal')} />
               <div className="panel-section-title">{t('map.layers.areasTitle')} <Tag color="cyan">{areas.length}</Tag></div>
+              <div className="panel-note">{t('map.attributeTable.hint')}</div>
               {areaGroups.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : areaGroups.map(({ area, layers: areaLayers }) => {
                 const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
                 const allChecked = checks.length > 0 && checks.every(Boolean);
@@ -1449,7 +1481,15 @@ export default function MapPage() {
                           const visible = isLayerVisibleInArea(layer, area);
                           const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
                           return (
-                            <div key={area.id + '-' + layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
+                            <div
+                              key={area.id + '-' + layer.id}
+                              className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}
+                              title={t('map.attributeTable.hint')}
+                              onDoubleClick={(event) => {
+                                if ((event.target as HTMLElement).closest('button, input, .ant-checkbox, .ant-slider')) return;
+                                openLayerTable(layer.id);
+                              }}
+                            >
                               <div className="layer-pref-head">
                                 <Checkbox checked={visible} onChange={(e) => toggleAreaLayerVisibility(area, layer, e.target.checked)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`} />
                                 <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
@@ -1481,7 +1521,7 @@ export default function MapPage() {
               })}
               <div className="panel-section-title">{t('map.layers.externalGroup')}</div>
               {externalLayers.length === 0 ? <div className="panel-note">{t('map.external.noLayers')}</div> : externalLayers.map(({ pref, layer }) => (
-                <div className="layer-pref-head compact" key={layer.id}>
+                <div className="layer-pref-head compact" key={layer.id} title={t('map.attributeTable.hint')} onDoubleClick={() => openLayerTable(layer.id)}>
                   <span className="legend-swatch legend-point" style={{ background: pref.color }} />
                   <span className="layer-pref-title">{pref.title || layer.title}</span>
                   <Button size="small" type="text" icon={<AimOutlined />} onClick={() => fitExternalLayerById(layer.id)} />
