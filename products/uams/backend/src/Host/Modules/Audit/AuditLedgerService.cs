@@ -80,7 +80,7 @@ public sealed class AuditLedgerService(UamsDbContext db, AuditCheckpointStore ch
                 if (MobileNumber.TryNormalize(currentSettings.AdminMobile, out var phone))
                 {
                     var body = currentSettings.AlertSmsTemplate.Replace("{count}", count.ToString(), StringComparison.Ordinal);
-                    db.SmsMessages.Add(new SmsMessage { PhoneNumber = phone, Body = body });
+                    db.SmsMessages.Add(new SmsMessage { SenderNumber = currentSettings.SmsSenderNumber, PhoneNumber = phone, Body = body });
                 }
                 db.ActivityAlerts.Add(new ActivityAlert { ThresholdCount = threshold });
                 await db.SaveChangesAsync(ct);

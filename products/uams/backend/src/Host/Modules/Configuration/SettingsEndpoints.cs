@@ -14,6 +14,7 @@ public sealed class SettingsUpdateRequest
     public string OrganizationName { get; set; } = "";
     public string? AdminMobile { get; set; }
     public int SessionValidityHours { get; set; }
+    public int? TokenValidityMinutes { get; set; }
     public int IdleTimeoutMinutes { get; set; }
     public int OtpValidityMinutes { get; set; }
     public int CaptchaThreshold { get; set; }
@@ -30,8 +31,6 @@ public sealed class SettingsUpdateRequest
     public bool EnableActivityStructureTransfer { get; set; }
     public bool EnableUserActivityLogging { get; set; }
     public bool ShowErrorReports { get; set; }
-    public bool UseGenericLoginErrors { get; set; }
-    public bool EnableWindowsWorkstationAccountOption { get; set; }
     public string VersionNotes { get; set; } = "";
 }
 
@@ -81,6 +80,7 @@ public static class SettingsEndpoints
         s.OrganizationName = (request.OrganizationName ?? "").Trim();
         s.AdminMobile = string.IsNullOrWhiteSpace(request.AdminMobile) ? null : request.AdminMobile;
         s.SessionValidityHours = request.SessionValidityHours;
+        if (request.TokenValidityMinutes is not null) s.TokenValidityMinutes = request.TokenValidityMinutes.Value;
         s.IdleTimeoutMinutes = request.IdleTimeoutMinutes;
         s.OtpValidityMinutes = request.OtpValidityMinutes;
         s.CaptchaThreshold = request.CaptchaThreshold;
@@ -97,8 +97,6 @@ public static class SettingsEndpoints
         s.EnableActivityStructureTransfer = request.EnableActivityStructureTransfer;
         s.EnableUserActivityLogging = request.EnableUserActivityLogging;
         s.ShowErrorReports = request.ShowErrorReports;
-        s.UseGenericLoginErrors = request.UseGenericLoginErrors;
-        s.EnableWindowsWorkstationAccountOption = request.EnableWindowsWorkstationAccountOption;
         s.VersionNotes = (request.VersionNotes ?? "").Trim();
         s.UpdatedAtUtc = DateTime.UtcNow;
         s.UpdatedByUserId = ctx.User.UserId();

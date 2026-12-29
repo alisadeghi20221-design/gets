@@ -13,7 +13,6 @@ export interface Meta {
   enableActivityStructureTransfer: boolean;
   enableUserActivityLogging: boolean;
   showErrorReports: boolean;
-  enableWindowsWorkstationAccountOption?: boolean;
 }
 
 export interface Me {

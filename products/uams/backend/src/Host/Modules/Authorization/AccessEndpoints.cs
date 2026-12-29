@@ -1,10 +1,9 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
-using OpenIddict.Validation.AspNetCore;
 using Uams.Host.Common;
 using Uams.Host.Data;
 using Uams.Host.Modules.Audit;
+using Uams.Host.Modules.Integration;
 using Uams.Host.Modules.Sessions;
 
 namespace Uams.Host.Modules.Authorization;
@@ -25,26 +24,16 @@ public static class AccessEndpoints
         return app;
     }
 
-    private static async Task<IResult> CheckBatch(AccessCheckBatchRequest request, HttpContext ctx, UamsDbContext db, AuthorizationService authz, SessionService sessions, CancellationToken ct)
+    private static async Task<IResult> CheckBatch(AccessCheckBatchRequest request, HttpContext ctx, UamsDbContext db, AuthorizationService authz, SessionService sessions, IntegrationAuthService bearerAuth, CancellationToken ct)
     {
         if (request.Activities is null || request.Activities.Length == 0) throw DomainException.BadRequest("فهرست فعالیت‌ها الزامی است");
         if (request.Activities.Length > 200) throw DomainException.BadRequest("حداکثر ۲۰۰ فعالیت در هر بررسی مجاز است");
         Guid userId; Guid subsystemId;
-        var bearer = ctx.Request.Headers.Authorization.ToString();
-        if (bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        if (IntegrationAuthService.ReadBearer(ctx) is not null)
         {
-            var auth = await ctx.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
-            if (auth.Principal is null || !auth.Succeeded) throw DomainException.Unauthorized("خطای احراز هویت");
-            var sidText = auth.Principal.FindFirst("sid")?.Value;
-            if (!Guid.TryParse(sidText, out var sid)) throw DomainException.Forbidden("توکن بدون نشست کاربر برای بررسی دسترسی مجاز نیست");
-            var validation = await sessions.ValidateAsync(sid, false, ct);
-            if (!validation.Valid || validation.Session is null) throw DomainException.Unauthorized("پایان نشست کاربری");
-            userId = validation.Session.UserId;
-            var subsystemCode = auth.Principal.FindFirst("subsystem")?.Value;
-            if (string.IsNullOrWhiteSpace(subsystemCode)) throw DomainException.Forbidden("زیرسامانه توکن مشخص نیست");
-            var subsystem = await db.Subsystems.AsNoTracking().FirstOrDefaultAsync(x => x.NormalizedCode == subsystemCode.ToLowerInvariant(), ct);
-            if (subsystem is null) throw DomainException.Forbidden("زیرسامانه توکن معتبر نیست");
-            subsystemId = subsystem.Id;
+            var validation = await bearerAuth.AuthenticateAsync(ctx, ct);
+            userId = validation.Claims!.UserId;
+            subsystemId = validation.Claims.SubsystemId;
         }
         else
         {

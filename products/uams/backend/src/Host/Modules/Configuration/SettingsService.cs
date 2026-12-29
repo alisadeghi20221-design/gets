@@ -33,8 +33,9 @@ public sealed class SettingsService(UamsDbContext db)
         void Add(string field, string message) => errors[field] = [message];
 
         if (string.IsNullOrWhiteSpace(s.OrganizationName)) Add("organizationName", "نام سازمان اجباری است");
-        if (s.SessionValidityHours is < 1 or > 24) Add("sessionValidityHours", "اعتبار نشست باید بین ۱ تا ۲۴ ساعت باشد");
-        if (s.IdleTimeoutMinutes is < 30 or > 90) Add("idleTimeoutMinutes", "مهلت بی‌فعالیتی باید بین ۳۰ تا ۹۰ دقیقه باشد");
+        if (s.SessionValidityHours is < 1 or > 168) Add("sessionValidityHours", "اعتبار نشست باید بین ۱ تا ۱۶۸ ساعت باشد");
+        if (s.TokenValidityMinutes is < 1 or > 1440) Add("tokenValidityMinutes", "اعتبار توکن باید بین ۱ تا ۱۴۴۰ دقیقه باشد");
+        if (s.IdleTimeoutMinutes is < 1 or > 1440) Add("idleTimeoutMinutes", "مهلت بی‌فعالیتی باید بین ۱ تا ۱۴۴۰ دقیقه باشد");
         if (s.OtpValidityMinutes is < 2 or > 5) Add("otpValidityMinutes", "اعتبار کد پیامکی باید بین ۲ تا ۵ دقیقه باشد");
         if (s.CaptchaThreshold is < 1 or > 10) Add("captchaThreshold", "آستانه نمایش کد تصویری باید بین ۱ تا ۱۰ باشد");
         if (s.LockoutThreshold is < 5 or > 15) Add("lockoutThreshold", "آستانه قفل حساب باید بین ۵ تا ۱۵ باشد");

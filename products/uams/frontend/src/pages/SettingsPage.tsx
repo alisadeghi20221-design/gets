@@ -10,12 +10,11 @@ import { showApiError } from '../utils';
 
 const featureLabels: Record<string, string> = {
   enableOrganizationalAccounts: 'استفاده از حساب‌های سازمانی (نیازمند اتصال به سرویس حساب سازمانی)',
-  enableEditorWorkspace: 'فضای کاری ویرایشگران (ثبت درخواست ایجاد فضای کاری در Outbox)',
+  enableEditorWorkspace: 'ماژول GIS: ایجاد نسخه/فضای کاری GIS هنگام ایجاد کاربر ویرایشگر در زیرسامانه نیازمند ویرایشگر',
   enableActivityStructureTransfer: 'انتقال ساختار فعالیت‌ها (ورود و خروجی)',
   enableUserActivityLogging: 'ثبت جزئیات فعالیت کاربران',
   showErrorReports: 'نمایش گزارش خطاهای سامانه',
   useGenericLoginErrors: 'نمایش پیام عمومی برای خطاهای مرحله اول ورود',
-  enableWindowsWorkstationAccountOption: 'نمایش گزینه ایجاد حساب کاری رایانه در کنار حساب محصول (بدون ایجاد واقعی حساب سیستمی)',
 };
 
 export default function SettingsPage() {
@@ -88,8 +87,9 @@ export default function SettingsPage() {
 
         <Card className="page-card" title="سیاست‌های ورود، نشست و امنیت">
           <Row gutter={16}>
-            <Col xs={24} sm={12} lg={6}><Form.Item name="sessionValidityHours" label="اعتبار نشست (ساعت)" rules={[{ required: true }]} extra="بازه مجاز: ۱ تا ۲۴"><InputNumber min={1} max={24} style={{ width: '100%' }} /></Form.Item></Col>
-            <Col xs={24} sm={12} lg={6}><Form.Item name="idleTimeoutMinutes" label="مهلت بی‌فعالیتی (دقیقه)" rules={[{ required: true }]} extra="بازه مجاز: ۳۰ تا ۹۰؛ پیش‌فرض ۳۰"><InputNumber min={30} max={90} style={{ width: '100%' }} /></Form.Item></Col>
+            <Col xs={24} sm={12} lg={6}><Form.Item name="sessionValidityHours" label="اعتبار نشست (ساعت)" rules={[{ required: true }]} extra="بازه مجاز: ۱ تا ۱۶۸"><InputNumber min={1} max={168} style={{ width: '100%' }} /></Form.Item></Col>
+            <Col xs={24} sm={12} lg={6}><Form.Item name="tokenValidityMinutes" label="اعتبار توکن JWT (دقیقه)" rules={[{ required: true }]} extra="بازه مجاز: ۱ تا ۱۴۴۰؛ توکن هرگز از نشست بیشتر اعتبار ندارد"><InputNumber min={1} max={1440} style={{ width: '100%' }} /></Form.Item></Col>
+            <Col xs={24} sm={12} lg={6}><Form.Item name="idleTimeoutMinutes" label="مهلت بی‌فعالیتی (دقیقه)" rules={[{ required: true }]} extra="بازه مجاز: ۱ تا ۱۴۴۰؛ پیش‌فرض ۳۰"><InputNumber min={1} max={1440} style={{ width: '100%' }} /></Form.Item></Col>
             <Col xs={24} sm={12} lg={6}><Form.Item name="otpValidityMinutes" label="اعتبار کد پیامکی (دقیقه)" rules={[{ required: true }]} extra="بازه مجاز: ۲ تا ۵"><InputNumber min={2} max={5} style={{ width: '100%' }} /></Form.Item></Col>
             <Col xs={24} sm={12} lg={6}><Form.Item name="captchaThreshold" label="آستانه نمایش کد تصویری" rules={[{ required: true }]} extra="۱ تا ۱۰؛ مقدار ۱ یعنی نمایش همیشگی"><InputNumber min={1} max={10} style={{ width: '100%' }} /></Form.Item></Col>
             <Col xs={24} sm={12} lg={6}><Form.Item name="lockoutThreshold" label="آستانه قفل حساب و محدودیت مبدأ" rules={[{ required: true }]} extra="بازه مجاز: ۵ تا ۱۵ تلاش ناموفق"><InputNumber min={5} max={15} style={{ width: '100%' }} /></Form.Item></Col>
@@ -105,7 +105,7 @@ export default function SettingsPage() {
             <Col xs={24} md={8}><Form.Item name="loginSmsTemplate" label="متن پیامک کد ورود" rules={[{ required: true, message: 'متن پیامک ورود اجباری است' }]} extra="متغیرها: {code} و {minutes}"><Input.TextArea rows={2} /></Form.Item></Col>
             <Col xs={24} md={8}><Form.Item name="alertSmsTemplate" label="متن پیامک هشدار نظارتی" rules={[{ required: true, message: 'متن پیامک هشدار اجباری است' }]} extra="متغیر: {count}"><Input.TextArea rows={2} /></Form.Item></Col>
           </Row>
-          <div className="notice-box">درگاه پیامک این نسخه پیام‌ها را در صف پایدار پیامک ثبت می‌کند؛ اتصال به سرویس‌دهنده واقعی پیامک یک وابستگی استقرار سازمان است. آزمون ورود دومرحله‌ای با صندوق توسعه قابل انجام است.</div>
+          <div className="notice-box">پیامک‌های کد ورود و هشدار حجم سوابق در صف پایدار ثبت می‌شوند و در صورت پیکربندی درگاه پیامک (Sms:ProviderUrl) به‌صورت خودکار ارسال می‌شوند.</div>
         </Card>
 
         <Card className="page-card" title="امکانات وابسته به نیاز سازمان">

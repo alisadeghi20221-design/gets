@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
-using OpenIddict.EntityFrameworkCore;
 using Uams.Host.Modules.Applications;
 using Uams.Host.Modules.Audit;
 using Uams.Host.Modules.Authorization;
@@ -54,16 +53,12 @@ public sealed class UamsDbContext(DbContextOptions<UamsDbContext> options) : DbC
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasPostgresExtension("ltree");
-        modelBuilder.UseOpenIddict();
-
         ConfigureIdentity(modelBuilder);
         ConfigureApplications(modelBuilder);
         ConfigureAuthorization(modelBuilder);
         ConfigurePlatform(modelBuilder);
         ConfigureAudit(modelBuilder);
         ConfigureIntegration(modelBuilder);
-
-        ConfigureOpenIddictTables(modelBuilder);
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
@@ -328,33 +323,10 @@ public sealed class UamsDbContext(DbContextOptions<UamsDbContext> options) : DbC
         b.Entity<SmsMessage>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.SenderNumber).HasMaxLength(32);
             e.HasIndex(x => x.CreatedAtUtc);
         });
         b.Entity<OutboxSequence>(e => e.HasKey(x => x.AggregateType));
-    }
-
-    private static void ConfigureOpenIddictTables(ModelBuilder b)
-    {
-        var names = new Dictionary<string, string>
-        {
-            ["Application"] = "applications",
-            ["Authorization"] = "authorizations",
-            ["Scope"] = "scopes",
-            ["Token"] = "tokens"
-        };
-        foreach (var entity in b.Model.GetEntityTypes())
-        {
-            var ns = entity.ClrType.Namespace ?? "";
-            if (!ns.StartsWith("OpenIddict.EntityFrameworkCore.Models", StringComparison.Ordinal)) continue;
-            foreach (var (suffix, table) in names)
-            {
-                if (entity.ClrType.Name.EndsWith(suffix, StringComparison.Ordinal))
-                {
-                    entity.SetSchema("oauth");
-                    entity.SetTableName(table);
-                }
-            }
-        }
     }
 
     public static string ToSnakeCase(string value) =>

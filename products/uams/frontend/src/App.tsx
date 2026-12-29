@@ -172,7 +172,7 @@ function AppLayout() {
     { key: 'info', disabled: true, label: <div className="user-menu-info"><strong>{me.displayName}</strong><span>{me.username} · {me.subsystemTitle}</span></div> },
     { type: 'divider' },
     ...(me.canChangeOwnPassword ? [{ key: 'password', icon: <KeyOutlined />, label: 'تغییر رمز عبور', onClick: () => setPasswordOpen(true) }] : []),
-    { key: 'help', icon: <QuestionCircleOutlined />, label: <a href="/api/v1/help/uams" download="uams-help.md">راهنمای زیرسامانه</a> },
+    { key: 'help', icon: <QuestionCircleOutlined />, label: <a href="/api/v1/help/uams" download="uams-guide.pdf">راهنمای PDF</a> },
     { key: 'logout', icon: <LogoutOutlined />, danger: true, label: 'خروج', onClick: () => { void logout(); } },
   ];
 
@@ -202,7 +202,7 @@ function AppLayout() {
             </button>
           </div>
           <div className="header-actions">
-            <a href="/api/v1/help/uams" download="uams-help.md" className="header-help"><QuestionCircleOutlined /> راهنما</a>
+            <a href="/api/v1/help/uams" download="uams-guide.pdf" className="header-help"><QuestionCircleOutlined /> راهنما</a>
             <Dropdown menu={{ items: userMenu }} trigger={['click']} placement="bottomLeft">
               <button type="button" className="user-trigger">
                 <Avatar size={36} icon={<UserOutlined />} style={{ background: '#0b6272' }} />

@@ -15,7 +15,7 @@ namespace Uams.Host.Modules.Identity;
 
 public sealed record CreateUserRequest(
     string Username, string DisplayName, string? AccountType, Guid SubsystemId, string? Password, string? ConfirmPassword,
-    DateTime? ExpiresAtUtc, string? PhoneNumber, bool IsEditor, bool? CreateWindowsAccount = null);
+    DateTime? ExpiresAtUtc, string? PhoneNumber, bool IsEditor);
 public sealed record UpdateUserRequest(string DisplayName, string? PhoneNumber, DateTime? ExpiresAtUtc, Guid SubsystemId, bool IsEditor, bool IsActive);
 public sealed record ResetPasswordRequest(string NewPassword, string ConfirmPassword);
 public sealed record AssignGroupRequest(Guid GroupId);
@@ -189,6 +189,8 @@ public static partial class UsersEndpoints
             var lookup = await directory.LookupAsync(username, ct);
             if (lookup.Status == OrganizationalAuthStatus.NotConfigured)
                 throw DomainException.Domain("سرویس حساب‌های سازمانی پیکربندی نشده است");
+            if (lookup.Status == OrganizationalAuthStatus.Unavailable)
+                throw DomainException.Domain("ارتباط با سرویس حساب‌های سازمانی برقرار نشد");
             if (lookup.Status == OrganizationalAuthStatus.NotFound || lookup.Status == OrganizationalAuthStatus.InvalidCredentials || lookup.User is null)
                 throw DomainException.Domain("حساب در فهرست سازمان یافت نشد یا معتبر نیست");
             if (lookup.Status == OrganizationalAuthStatus.Disabled || !lookup.User.IsActive)
@@ -324,6 +326,26 @@ public static partial class UsersEndpoints
         if (oldEditor != newIsEditor) logs.Add(("AccountActivityStatusChanged", $"وضعیت ویرایشگری حساب «{target.UserName}» از «{(oldEditor ? "ویرایشگر" : "غیر ویرایشگر")}» به «{(newIsEditor ? "ویرایشگر" : "غیر ویرایشگر")}» تغییر کرد."));
         if (oldExpiry != newExpiry) logs.Add(("AccountExpiryChanged", $"تاریخ انقضای حساب «{target.UserName}» تغییر کرد."));
         if (oldSubsystem != newSubsystem.Id) logs.Add(("AccountSubsystemChanged", $"زیرسامانه حساب «{target.UserName}» از «{target.Subsystem?.Title}» به «{newSubsystem.Title}» تغییر کرد."));
+        if (!string.Equals(oldDisplay, target.DisplayName, StringComparison.Ordinal))
+        {
+            await audit.AppendChangeAsync(new ChangeLog
+            {
+                ChangeType = "AccountDisplayNameChanged", ActorUserId = actorId, ActorUsername = ctx.User.UserName(),
+                SubjectType = "user", SubjectId = target.Id.ToString(), SubjectTitle = target.UserName ?? "",
+                Description = $"نام نمایشی حساب «{target.UserName}» از «{oldDisplay}» به «{target.DisplayName}» تغییر کرد.",
+                DetailsJson = JsonSerializer.Serialize(new { oldValue = oldDisplay, newValue = target.DisplayName })
+            }, ct);
+        }
+        if (!string.Equals(oldPhone, normalizedPhone, StringComparison.Ordinal))
+        {
+            await audit.AppendChangeAsync(new ChangeLog
+            {
+                ChangeType = "AccountPhoneChanged", ActorUserId = actorId, ActorUsername = ctx.User.UserName(),
+                SubjectType = "user", SubjectId = target.Id.ToString(), SubjectTitle = target.UserName ?? "",
+                Description = $"شماره همراه حساب «{target.UserName}» تغییر کرد.",
+                DetailsJson = JsonSerializer.Serialize(new { oldValue = oldPhone, newValue = normalizedPhone })
+            }, ct);
+        }
         foreach (var (type, description) in logs)
         {
             await audit.AppendChangeAsync(new ChangeLog

@@ -441,117 +441,144 @@ public sealed class UamsApiTests(UamsApiFixture fixture) : IClassFixture<UamsApi
     }
 
     [Fact]
-    public async Task Oidc_Discovery_And_ClientCredentials_AreFunctional()
+    public async Task IntegrationApi_IssuesJwt_Validates_Access_UserInfo_AndRevokesOnLogout()
     {
-        var anon = fixture.NewSession();
-        var discovery = await anon.GetJsonAsync("/.well-known/openid-configuration");
-        Assert.Equal(HttpStatusCode.OK, discovery.StatusCode);
-        Assert.EndsWith("/connect/authorize", discovery.Json.GetProperty("authorization_endpoint").GetString());
-        Assert.EndsWith("/connect/token", discovery.Json.GetProperty("token_endpoint").GetString());
-        Assert.Contains("S256", discovery.Json.GetProperty("code_challenge_methods_supported").EnumerateArray().Select(x => x.GetString()));
-
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "client_credentials", ["client_id"] = "uams-test-client", ["client_secret"] = "uams-test-secret", ["scope"] = "uams.api"
-        });
-        using var response = await anon.Client.PostAsync("/connect/token", content);
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.True(response.IsSuccessStatusCode, body);
-        var token = JsonDocument.Parse(body).RootElement;
-        Assert.Equal("Bearer", token.GetProperty("token_type").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(token.GetProperty("access_token").GetString()));
-
-        // A BFF/service can validate a live session online with its OAuth access token.
         var admin = await fixture.AdminSessionAsync();
-        var adminSessionId = (await admin.GetJsonAsync("/api/v1/me")).Json.GetProperty("sessionId").GetGuid();
-        using var validateRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/sessions/validate")
-        {
-            Content = JsonContent.Create(new { sessionId = adminSessionId })
-        };
-        validateRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("access_token").GetString());
-        using var validateResponse = await anon.Client.SendAsync(validateRequest);
-        var validateBody = JsonDocument.Parse(await validateResponse.Content.ReadAsStringAsync()).RootElement;
-        Assert.True(validateResponse.IsSuccessStatusCode, validateBody.ToString());
-        Assert.True(validateBody.GetProperty("active").GetBoolean());
+        var demo = await admin.CreateSubsystemAsync();
+        var rootId = demo.GetProperty("id").GetGuid(); var subsystemId = demo.GetProperty("subsystemId").GetGuid(); var code = demo.GetProperty("code").GetString()!;
+        var username = UamsApiFixture.Unique("jwt");
+        var user = await admin.CreateUserAsync(subsystemId, username, "Passw0rd!");
+        var userId = user.GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostJsonAsync($"/api/v1/activities/{rootId}/users/grant", new { userIds = new[] { userId }, includeDescendants = true })).StatusCode);
 
-        // A client-credentials token has no user session and must not be able to read user decisions.
-        using var batchRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/access/check-batch")
+        var integration = fixture.NewSession();
+        var captcha = await integration.GetJsonAsync("/api/v1/integration/captcha?subsystem=" + code);
+        Assert.Equal(HttpStatusCode.OK, captcha.StatusCode);
+        Assert.StartsWith("data:image/svg+xml;base64,", captcha.Json.GetProperty("imageDataUrl").GetString());
+
+        // Internal login type must reject an account that asks for domain/LDAP authentication.
+        var wrongType = await integration.PostJsonAsync("/api/v1/integration/login", new { username, password = "Passw0rd!", subsystem = code, loginType = "domain" });
+        Assert.Equal(422, wrongType.StatusCodeInt);
+        Assert.Equal("invalid_credentials", wrongType.Json.GetProperty("code").GetString());
+
+        var login = await integration.PostJsonAsync("/api/v1/integration/login", new { username, password = "Passw0rd!", subsystem = code, loginType = "internal" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        Assert.True(login.Json.GetProperty("succeeded").GetBoolean());
+        Assert.Equal("Bearer", login.Json.GetProperty("tokenType").GetString());
+        var token = login.Json.GetProperty("accessToken").GetString()!;
+        var sid = login.Json.GetProperty("sessionId").GetGuid();
+        Assert.Equal(username, login.Json.GetProperty("user").GetProperty("username").GetString());
+
+        async Task<JsonResponse> BearerAsync(HttpMethod method, string path, string bearer, object? body = null)
         {
-            Content = JsonContent.Create(new { activities = new[] { "Login" } })
-        };
-        batchRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.GetProperty("access_token").GetString());
-        using var batchResponse = await anon.Client.SendAsync(batchRequest);
-        Assert.Equal(HttpStatusCode.Forbidden, batchResponse.StatusCode);
+            using var request = new HttpRequestMessage(method, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            if (body is not null) request.Content = JsonContent.Create(body);
+            using var response = await integration.Client.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            var json = string.IsNullOrWhiteSpace(text) ? default : JsonDocument.Parse(text).RootElement.Clone();
+            return new JsonResponse(response.StatusCode, json);
+        }
+
+        var validated = await BearerAsync(HttpMethod.Post, "/api/v1/integration/token/validate", token);
+        Assert.Equal(HttpStatusCode.OK, validated.StatusCode);
+        Assert.True(validated.Json.GetProperty("active").GetBoolean());
+        Assert.Equal(sid, validated.Json.GetProperty("sid").GetGuid());
+        var info = await BearerAsync(HttpMethod.Get, "/api/v1/integration/user-info", token);
+        Assert.Equal(HttpStatusCode.OK, info.StatusCode);
+        Assert.Equal(username, info.Json.GetProperty("username").GetString());
+        Assert.Equal(code, info.Json.GetProperty("subsystem").GetProperty("code").GetString());
+        var access = await BearerAsync(HttpMethod.Post, "/api/v1/integration/access", token, new { activities = new[] { "Login", "Child" } });
+        Assert.Equal(HttpStatusCode.OK, access.StatusCode);
+        Assert.Contains(access.Json.GetProperty("decisions").EnumerateArray(), d => d.GetProperty("activity").GetString() == "Login" && d.GetProperty("canExecute").GetBoolean());
+
+        // Existing public session/access validation endpoints accept the same UAMS JWT.
+        Assert.True((await BearerAsync(HttpMethod.Post, "/api/v1/sessions/validate", token, new { sessionId = sid })).Json.GetProperty("active").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await BearerAsync(HttpMethod.Post, "/api/v1/access/check-batch", token, new { activities = new[] { "Login" } })).StatusCode);
+
+        // A new login replaces the prior session, so the old JWT becomes invalid online.
+        var second = await integration.PostJsonAsync("/api/v1/integration/login", new { username, password = "Passw0rd!", subsystem = code, loginType = "internal" });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var secondToken = second.Json.GetProperty("accessToken").GetString()!;
+        Assert.False((await BearerAsync(HttpMethod.Post, "/api/v1/integration/token/validate", token)).Json.GetProperty("active").GetBoolean());
+        Assert.True((await BearerAsync(HttpMethod.Post, "/api/v1/integration/token/validate", secondToken)).Json.GetProperty("active").GetBoolean());
+
+        var logout = await BearerAsync(HttpMethod.Post, "/api/v1/integration/logout", secondToken);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.False((await BearerAsync(HttpMethod.Post, "/api/v1/integration/token/validate", secondToken)).Json.GetProperty("active").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await BearerAsync(HttpMethod.Get, "/api/v1/integration/user-info", secondToken)).StatusCode);
+
+        // Removed OAuth/OIDC provider endpoints are no longer exposed.
+        Assert.Equal(HttpStatusCode.NotFound, (await integration.GetJsonAsync("/.well-known/openid-configuration")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await integration.PostJsonAsync("/connect/token", new { })).StatusCode);
     }
 
     [Fact]
-    public async Task WebGis_SubsystemNode_RolesGroupsAndScopedDemoAccess_AreSeededInUams()
+    public async Task LazyTree_ReservedNames_PdfGuide_TokenSetting_AndAttributeAudit()
     {
         var admin = await fixture.AdminSessionAsync();
-        var tree = (await admin.GetJsonAsync("/api/v1/activities/tree")).Json.GetProperty("activities").EnumerateArray().ToList();
-        var webgisRoot = tree.First(a => a.GetProperty("parentId").ValueKind == JsonValueKind.Null && a.GetProperty("subsystemCode").GetString() == "WEBGIS");
-        var webgisActivities = tree.Where(a => a.GetProperty("subsystemId").GetGuid() == webgisRoot.GetProperty("subsystemId").GetGuid()).ToList();
-        var codes = webgisActivities.Select(a => a.GetProperty("code").GetString()).ToHashSet();
-        foreach (var required in new[]
-                 {
-                     "Login", "WebGIS.Map.View", "WebGIS.Map.Profiles", "WebGIS.Map.Basemaps", "WebGIS.Map.Print",
-                     "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Equipment.Update", "WebGIS.Equipment.Delete",
-                     "WebGIS.Templates.Execute", "WebGIS.Versioning.EditPrivate", "WebGIS.Versioning.Reconcile", "WebGIS.Versioning.Post",
-                     "WebGIS.Administration.Layers",
-                     "WebGIS.Administration.SystemProfile", "WebGIS.Reports.Run", "WebGIS.Dashboards.View",
-                     "WebGIS.Field.Import", "WebGIS.Field.Review", "WebGIS.Overlays.Manage", "WebGIS.Devices.Manage",
-                     "WebGIS.Areas", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
-                 })
-            Assert.Contains(required, codes);
-        Assert.Equal(40, webgisActivities.Count);
+        var demo = await admin.CreateSubsystemAsync();
+        var rootId = demo.GetProperty("id").GetGuid(); var subsystemId = demo.GetProperty("subsystemId").GetGuid();
+        var childId = await admin.CreateChildAsync(rootId, "ChildA", "فرزند");
+        var grandId = await admin.CreateChildAsync(childId, "GrandA", "نوه");
 
-        var roles = (await admin.GetJsonAsync("/api/v1/roles?search=WebGIS&pageSize=100")).Json.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("nameEn").GetString()).ToList();
-        Assert.Contains("WebGIS Viewer", roles);
-        Assert.Contains("WebGIS Editor", roles);
-        Assert.Contains("WebGIS Manager", roles);
-        var groups = (await admin.GetJsonAsync("/api/v1/groups?search=WebGIS&pageSize=100")).Json.GetProperty("items").EnumerateArray().Select(g => g.GetProperty("nameEn").GetString()).ToList();
-        Assert.Contains("WebGIS Viewers", groups);
-        Assert.Contains("WebGIS Editors", groups);
-        Assert.Contains("WebGIS Managers", groups);
+        var rootLevel = await admin.GetJsonAsync("/api/v1/activities/tree?lazy=true");
+        Assert.Equal(HttpStatusCode.OK, rootLevel.StatusCode);
+        var rootRows = rootLevel.Json.GetProperty("activities").EnumerateArray().ToList();
+        Assert.All(rootRows, r => Assert.Equal(JsonValueKind.Null, r.GetProperty("parentId").ValueKind));
+        Assert.Contains(rootRows, r => r.GetProperty("id").GetGuid() == rootId && r.GetProperty("hasChildren").GetBoolean());
+        Assert.DoesNotContain(rootRows, r => r.GetProperty("id").GetGuid() == childId);
 
-        // A normal WebGIS viewer can authenticate for the WEBGIS subsystem and gets only viewer-level nodes.
-        // Node grants include descendants for roles, so this also proves no broad branch grant leaked admin rights.
-        var viewer = fixture.NewSession();
-        var login = await viewer.LoginAsync("webgisuser", "WebGis@12345", "WEBGIS");
-        Assert.Equal(200, login.StatusCodeInt);
-        Assert.Equal("webgisuser", login.Json.GetProperty("login").GetProperty("username").GetString());
-        var checks = await viewer.PostJsonAsync("/api/v1/access/check-batch", new
+        var children = (await admin.GetJsonAsync($"/api/v1/activities/tree?lazy=true&parentId={rootId}")).Json.GetProperty("activities").EnumerateArray().ToList();
+        Assert.Contains(children, r => r.GetProperty("id").GetGuid() == childId);
+        Assert.DoesNotContain(children, r => r.GetProperty("id").GetGuid() == grandId);
+        Assert.All(children, r => Assert.Equal(rootId, r.GetProperty("parentId").GetGuid()));
+        var next = (await admin.GetJsonAsync($"/api/v1/activities/tree?lazy=true&parentId={childId}")).Json.GetProperty("activities").EnumerateArray().ToList();
+        Assert.Contains(next, r => r.GetProperty("id").GetGuid() == grandId);
+
+        foreach (var reserved in new[] { "admin", "administrator", "system", "root" })
         {
-            activities = new[]
+            var blocked = await admin.PostJsonAsync("/api/v1/users", new
             {
-                "WebGIS.Map.View", "WebGIS.Equipment.View", "WebGIS.Equipment.Create", "WebGIS.Reports.Run",
-                "WebGIS.Reports.Manage", "WebGIS.Administration.Layers", "WebGIS.Versioning.Post",
-                "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03"
-            }
-        });
-        Assert.Equal(HttpStatusCode.OK, checks.StatusCode);
-        var decisions = checks.Json.GetProperty("decisions").EnumerateArray().ToDictionary(d => d.GetProperty("activity").GetString()!, d => d.GetProperty("canExecute").GetBoolean());
-        Assert.True(decisions["WebGIS.Map.View"]);
-        Assert.True(decisions["WebGIS.Equipment.View"]);
-        Assert.True(decisions["WebGIS.Reports.Run"]);
-        Assert.False(decisions["WebGIS.Equipment.Create"]);
-        Assert.False(decisions["WebGIS.Reports.Manage"]);
-        Assert.False(decisions["WebGIS.Administration.Layers"]);
-        Assert.False(decisions["WebGIS.Versioning.Post"]);
-        Assert.True(decisions["WebGIS.Areas.AM-01"]);
-        Assert.False(decisions["WebGIS.Areas.AM-02"]);
-        Assert.False(decisions["WebGIS.Areas.AM-03"]);
+                username = reserved, displayName = "رزرو", accountType = "Internal", subsystemId, password = "Passw0rd!",
+                confirmPassword = "Passw0rd!", expiresAtUtc = (DateTime?)null, phoneNumber = (string?)null, isEditor = false
+            });
+            Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        }
 
-        var editor = fixture.NewSession();
-        var editorLogin = await editor.LoginAsync("webgiseditor", "WebGis@12345", "WEBGIS");
-        Assert.Equal(200, editorLogin.StatusCodeInt);
-        var editorChecks = await editor.PostJsonAsync("/api/v1/access/check-batch", new { activities = new[] { "WebGIS.Equipment.Create", "WebGIS.Versioning.Post", "WebGIS.Administration.Layers", "WebGIS.Areas.AM-01", "WebGIS.Areas.AM-02", "WebGIS.Areas.AM-03" } });
-        var editorDecisions = editorChecks.Json.GetProperty("decisions").EnumerateArray().ToDictionary(d => d.GetProperty("activity").GetString()!, d => d.GetProperty("canExecute").GetBoolean());
-        Assert.True(editorDecisions["WebGIS.Equipment.Create"]);
-        Assert.False(editorDecisions["WebGIS.Versioning.Post"]);
-        Assert.False(editorDecisions["WebGIS.Administration.Layers"]);
-        Assert.True(editorDecisions["WebGIS.Areas.AM-01"]);
-        Assert.True(editorDecisions["WebGIS.Areas.AM-02"]);
-        Assert.False(editorDecisions["WebGIS.Areas.AM-03"]);
+        var guide = await admin.SendRawAsync(HttpMethod.Get, "/api/v1/help/uams");
+        Assert.Equal(HttpStatusCode.OK, guide.StatusCode);
+        Assert.Equal("application/pdf", guide.Content.Headers.ContentType?.MediaType);
+        var pdfBytes = await guide.Content.ReadAsByteArrayAsync();
+        Assert.True(pdfBytes.Length > 1000);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 4));
+
+        var original = JsonNode.Parse((await admin.GetJsonAsync("/api/v1/settings")).Json.GetProperty("settings").GetRawText())!.AsObject();
+        Assert.True(original["tokenValidityMinutes"]!.GetValue<int>() >= 1);
+        await fixture.SetSettingsAsync(admin, s => s["tokenValidityMinutes"] = 5);
+        try
+        {
+            var login = await fixture.NewSession().PostJsonAsync("/api/v1/integration/login", new { username = fixture.AdminUsername, password = fixture.AdminPassword, subsystem = "UAMS", loginType = "internal" });
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            var issued = login.Json.GetProperty("expiresAtUtc").GetDateTime();
+            Assert.InRange(issued, DateTime.UtcNow.AddMinutes(3), DateTime.UtcNow.AddMinutes(6));
+        }
+        finally
+        {
+            var freshAdmin = await fixture.AdminSessionAsync();
+            await fixture.SetSettingsAsync(freshAdmin, s => s["tokenValidityMinutes"] = original["tokenValidityMinutes"]!.GetValue<int>());
+            admin = freshAdmin;
+        }
+
+        var username = UamsApiFixture.Unique("audit");
+        var user = await admin.CreateUserAsync(subsystemId, username, "Passw0rd!", phone: "09120000001");
+        var userId = user.GetProperty("id").GetGuid();
+        var updated = await admin.PutJsonAsync($"/api/v1/users/{userId}", new { displayName = "نام تغییر یافته", phoneNumber = "09120000002", expiresAtUtc = (DateTime?)null, subsystemId, isEditor = false, isActive = true });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var changes = await admin.GetJsonAsync($"/api/v1/reports/changes?search={username}&pageSize=100");
+        Assert.Equal(HttpStatusCode.OK, changes.StatusCode);
+        var types = changes.Json.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("changeType").GetString()).ToList();
+        Assert.Contains("AccountDisplayNameChanged", types);
+        Assert.Contains("AccountPhoneChanged", types);
     }
 }

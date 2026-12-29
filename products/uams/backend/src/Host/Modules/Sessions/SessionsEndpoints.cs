@@ -1,10 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Authentication;
-using OpenIddict.Validation.AspNetCore;
 using Uams.Host.Common;
 using Uams.Host.Data;
 using Uams.Host.Modules.Audit;
 using Uams.Host.Modules.Authorization;
+using Uams.Host.Modules.Integration;
 
 namespace Uams.Host.Modules.Sessions;
 
@@ -83,16 +82,13 @@ public static class SessionsEndpoints
         });
     }
 
-    private static async Task<IResult> Validate(ValidateSessionRequest? request, HttpContext ctx, UamsDbContext db, AuthorizationService authz, SessionService sessions, CancellationToken ct)
+    private static async Task<IResult> Validate(ValidateSessionRequest? request, HttpContext ctx, UamsDbContext db, AuthorizationService authz, SessionService sessions, IntegrationAuthService bearerAuth, CancellationToken ct)
     {
-        var bearer = ctx.Request.Headers.Authorization.ToString();
         Guid targetSid;
-        if (bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        if (IntegrationAuthService.ReadBearer(ctx) is not null)
         {
-            var auth = await ctx.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
-            if (auth.Principal is null || !auth.Succeeded) throw DomainException.Unauthorized("خطای احراز هویت");
-            var tokenSidText = auth.Principal.FindFirst("sid")?.Value;
-            Guid? tokenSid = Guid.TryParse(tokenSidText, out var tokenSidParsed) ? tokenSidParsed : null;
+            var validation = await bearerAuth.AuthenticateAsync(ctx, ct);
+            Guid? tokenSid = validation.Claims?.SessionId;
             targetSid = request?.SessionId ?? tokenSid ?? throw DomainException.BadRequest("شناسه نشست برای بررسی الزامی است");
             if (tokenSid is not null && targetSid != tokenSid) throw DomainException.Forbidden("توکن کاربر فقط برای بررسی نشست همان کاربر معتبر است");
         }

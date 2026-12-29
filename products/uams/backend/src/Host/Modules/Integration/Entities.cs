@@ -36,6 +36,7 @@ public sealed class InboxMessage
 public sealed class SmsMessage
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string? SenderNumber { get; set; }
     public string PhoneNumber { get; set; } = "";
     public string Body { get; set; } = "";
     public string Status { get; set; } = "Queued";

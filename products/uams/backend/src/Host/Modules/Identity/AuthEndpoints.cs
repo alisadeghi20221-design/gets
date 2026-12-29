@@ -20,7 +20,7 @@ public static class AuthEndpoints
 
         group.MapGet("/csrf", (HttpContext ctx) => Results.Ok(new { token = Csrf.Issue(ctx) })).AllowAnonymous();
 
-        group.MapGet("/login-context", async (string? subsystem, string? username, UamsDbContext db, SettingsService settings, CancellationToken ct) =>
+        group.MapGet("/login-context", async (string? subsystem, string? username, UamsDbContext db, SettingsService settings, IOrganizationalDirectory directory, CancellationToken ct) =>
         {
             var code = string.IsNullOrWhiteSpace(subsystem) ? AuthService.UamsSubsystemCode : subsystem.Trim();
             var sub = await db.Subsystems.AsNoTracking().FirstOrDefaultAsync(x => x.NormalizedCode == code.ToLowerInvariant(), ct);
@@ -37,7 +37,12 @@ public static class AuthEndpoints
                     required = failure is not null && failure.FailedCount >= currentSettings.CaptchaThreshold;
                 }
             }
-            return Results.Ok(new { subsystemCode = sub.Code, subsystemTitle = sub.Title, captchaRequired = required, twoFactorRequired = currentSettings.RequireTwoFactor });
+            return Results.Ok(new
+            {
+                subsystemCode = sub.Code, subsystemTitle = sub.Title, captchaRequired = required,
+                twoFactorRequired = currentSettings.RequireTwoFactor,
+                domainLoginEnabled = currentSettings.EnableOrganizationalAccounts && directory.IsConfigured
+            });
         }).AllowAnonymous();
 
         group.MapGet("/captcha", async (string? subsystem, UamsDbContext db, CaptchaService captcha, CancellationToken ct) =>

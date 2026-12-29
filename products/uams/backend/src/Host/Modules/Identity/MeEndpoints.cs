@@ -46,8 +46,7 @@ public static class MeEndpoints
             enableEditorWorkspace = s.EnableEditorWorkspace,
             enableActivityStructureTransfer = s.EnableActivityStructureTransfer,
             enableUserActivityLogging = s.EnableUserActivityLogging,
-            showErrorReports = s.ShowErrorReports,
-            enableWindowsWorkstationAccountOption = s.EnableWindowsWorkstationAccountOption
+            showErrorReports = s.ShowErrorReports
         });
     }
 
@@ -139,9 +138,9 @@ public static class MeEndpoints
 
     private static async Task<IResult> Help(HttpContext ctx, IWebHostEnvironment env)
     {
-        var path = Path.Combine(env.ContentRootPath, "wwwroot", "help", "uams-guide.md");
+        var path = Path.Combine(env.ContentRootPath, "wwwroot", "help", "uams-guide.pdf");
         if (!File.Exists(path)) throw DomainException.NotFound("راهنمای زیرسامانه یافت نشد");
-        return Results.File(await File.ReadAllBytesAsync(path, ctx.RequestAborted), "text/markdown; charset=utf-8", "uams-help.md");
+        return Results.File(await File.ReadAllBytesAsync(path, ctx.RequestAborted), "application/pdf", "uams-guide.pdf");
     }
 
     private static async Task<IResult> LookupSubsystems(HttpContext ctx, UamsDbContext db, AuthorizationService authz, CancellationToken ct)

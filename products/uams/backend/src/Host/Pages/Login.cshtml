@@ -46,6 +46,11 @@
         .field input:focus { border-color: #39a1b0; box-shadow: 0 0 0 3px rgba(57,161,176,.13); background: #fff; }
         .field input::placeholder { color: #a3b6b9; }
         .field.ltr input { direction: ltr; text-align: left; }
+        .login-type { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; background: #f1f7f8; border: 1px solid #dceaea; border-radius: 14px; padding: 5px; }
+        .type-btn { height: 40px; border: 0; border-radius: 10px; background: transparent; color: #527177; font-family: inherit; font-weight: 650; font-size: 12.5px; cursor: pointer; }
+        .type-btn.active { background: #fff; color: #0b6272; box-shadow: 0 3px 10px rgba(7,53,62,.1); }
+        .type-btn:disabled { opacity: .45; cursor: not-allowed; }
+        .domain-hint { margin-bottom: 14px; }
         .captcha-row { display: flex; gap: 10px; align-items: stretch; }
         .captcha-row input { flex: 1; text-align: center; letter-spacing: 5px; font-weight: 750; text-transform: uppercase; direction: ltr; }
         .captcha-img { width: 146px; height: 48px; border-radius: 12px; border: 1px solid #d4e3e5; background: #f5f1e8; overflow: hidden; cursor: pointer; flex: none; padding: 0; }
@@ -105,6 +110,11 @@
             <form id="loginForm" novalidate>
                 <div id="loginStep">
                     <div class="error-box" id="loginError" role="alert"></div>
+                    <div class="login-type" role="tablist" aria-label="نوع ورود">
+                        <button type="button" class="type-btn active" id="internalTab" data-login-type="internal" role="tab" aria-selected="true">کاربر داخلی (رمز عبور)</button>
+                        <button type="button" class="type-btn" id="domainTab" data-login-type="domain" role="tab" aria-selected="false" disabled title="ورود دامنه/LDAP پس از پیکربندی فعال می‌شود">کاربر دامنه / LDAP</button>
+                    </div>
+                    <div id="domainHint" class="otp-info domain-hint" hidden>با حساب دامنه سازمان (LDAP/Active Directory) وارد می‌شوید. نام کاربری و رمز دامنه خود را وارد کنید.</div>
                     <div class="field">
                         <label for="username">نام کاربری</label>
                         <input id="username" name="username" type="text" autocomplete="username" placeholder="نام کاربری خود را وارد کنید" maxlength="100" required />
@@ -157,6 +167,8 @@
   let otpExpiresAt = null;
   let otpTimer = null;
   let busy = false;
+  let loginType = 'internal';
+  let domainLoginEnabled = false;
 
   function faDigits(value) { return String(value).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]); }
   function safeReturn() { return returnUrl.startsWith('/') && !returnUrl.startsWith('//') && !returnUrl.startsWith('/\\') ? returnUrl : '/app/activities'; }
@@ -181,6 +193,9 @@
     try {
       const ctx = await (await fetch('/api/v1/auth/login-context?subsystem=' + encodeURIComponent(subsystem))).json();
       if (ctx.subsystemTitle) $('deniedActivity').textContent = ctx.subsystemTitle;
+      domainLoginEnabled = !!ctx.domainLoginEnabled;
+      $('domainTab').disabled = !domainLoginEnabled;
+      $('domainTab').title = domainLoginEnabled ? 'ورود با حساب دامنه یا LDAP' : 'ورود دامنه/LDAP پیکربندی نشده است';
       if (ctx.captchaRequired) await fetchCaptcha();
     } catch (_) { /* login request will still enforce captcha */ }
   }
@@ -198,6 +213,20 @@
     } catch (_) { /* ignore */ }
   }
   $('captchaBtn').addEventListener('click', fetchCaptcha);
+  for (const tab of [$('internalTab'), $('domainTab')]) {
+    tab.addEventListener('click', () => {
+      if (tab.disabled) return;
+      loginType = tab.dataset.loginType;
+      for (const other of [$('internalTab'), $('domainTab')]) {
+        const active = other === tab;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+      $('domainHint').hidden = loginType !== 'domain';
+      clearError('loginError');
+      $('username').focus();
+    });
+  }
 
   function showDenied(title, message) {
     $('loginStep').hidden = true; $('otpStep').hidden = true; $('deniedBox').classList.add('show');
@@ -252,7 +281,7 @@
     if (!$('captchaWrap').hidden && !$('captchaCode').value.trim()) { showError('loginError', 'کد امنیتی تصویری را وارد کنید.'); $('captchaCode').focus(); return; }
     setBusy(true, 'loginBtn', 'loginBtnText', 'ورود به سامانه');
     try {
-      const response = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, subsystem, captchaId, captchaCode: $('captchaCode').value.trim() || null, returnUrl }) });
+      const response = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, subsystem, loginType, captchaId, captchaCode: $('captchaCode').value.trim() || null, returnUrl }) });
       const data = await response.json().catch(() => ({ message: 'خطایی در سرور رخ داده است' }));
       if (handleOutcome(data, response.ok)) { if (!data.requiresTwoFactor) return; }
       else {

@@ -1,14 +1,10 @@
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.FileProviders;
-using OpenIddict.Server.AspNetCore;
-using Scalar.AspNetCore;
 using Serilog;
 using Uams.Host.Common;
 using Uams.Host.Data;
@@ -33,6 +29,9 @@ var connectionString = builder.Configuration.GetConnectionString("Uams")
     ?? throw new InvalidOperationException("ConnectionStrings:Uams is not configured.");
 if (!builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(builder.Configuration["Security:OtpPepper"]))
     throw new InvalidOperationException("Security:OtpPepper must be supplied outside development.");
+if (!builder.Environment.IsDevelopment() &&
+    (builder.Configuration["Security:JwtSigningKey"] is not { Length: >= 32 }))
+    throw new InvalidOperationException("Security:JwtSigningKey (at least 32 characters) must be supplied outside development.");
 builder.Services.AddDbContext<UamsDbContext>(options => options.UseNpgsql(connectionString));
 
 builder.Services.AddIdentityCore<User>(options =>
@@ -52,7 +51,6 @@ builder.Services.AddIdentityCore<User>(options =>
 
 builder.Services.AddSignalR();
 builder.Services.AddRazorPages();
-builder.Services.AddOpenApi();
 var dataProtectionPath = builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath
     ? keysPath
     : Path.Combine(builder.Environment.ContentRootPath, "App_Data", "keys");
@@ -67,17 +65,24 @@ builder.Services.AddScoped<CaptchaService>();
 builder.Services.AddScoped<AuthorizationService>();
 builder.Services.AddScoped<AuditLedgerService>();
 builder.Services.AddScoped<OutboxService>();
-builder.Services.AddScoped<ISmsSender, OutboxSmsSender>();
-builder.Services.AddScoped<IOrganizationalDirectory, NotConfiguredOrganizationalDirectory>();
+builder.Services.AddSingleton<NatsBus>();
+builder.Services.AddSingleton<JwtTokenService>();
+builder.Services.AddScoped<IntegrationAuthService>();
+if (builder.Configuration.GetValue("Ldap:Enabled", false))
+    builder.Services.AddScoped<IOrganizationalDirectory, LdapOrganizationalDirectory>();
+else
+    builder.Services.AddScoped<IOrganizationalDirectory, NotConfiguredOrganizationalDirectory>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<AuthService>();
 if (builder.Configuration.GetValue("BackgroundWorkers:Enabled", true))
 {
     builder.Services.AddHostedService<OutboxPublisherService>();
+    builder.Services.AddHostedService<UserGroupsRpcService>();
+    builder.Services.AddHostedService<SmsDispatchService>();
     builder.Services.AddHostedService<SessionJanitorService>();
     builder.Services.AddHostedService<DailyAccessRefreshService>();
 }
-builder.Services.AddHttpClient("outbox", client => { client.Timeout = TimeSpan.FromSeconds(10); });
+builder.Services.AddHttpClient("sms", client => { client.Timeout = TimeSpan.FromSeconds(10); });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options =>
@@ -88,50 +93,6 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
     });
 });
-
-builder.Services.AddOpenIddict()
-    .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<UamsDbContext>())
-    .AddServer(options =>
-    {
-        options.SetAuthorizationEndpointUris("/connect/authorize")
-            .SetTokenEndpointUris("/connect/token")
-            .SetUserInfoEndpointUris("/connect/userinfo")
-            .SetEndSessionEndpointUris("/connect/logout")
-            .AllowAuthorizationCodeFlow()
-            .AllowRefreshTokenFlow()
-            .AllowClientCredentialsFlow()
-            .RegisterScopes("openid", "profile", "email", "offline_access", "uams.api")
-            .SetAccessTokenLifetime(TimeSpan.FromMinutes(10))
-            .SetRefreshTokenLifetime(TimeSpan.FromHours(12));
-        // A fixed public issuer keeps OIDC tokens valid when services call the internal Docker address.
-        if (!string.IsNullOrWhiteSpace(builder.Configuration["Oidc:Issuer"]))
-            options.SetIssuer(builder.Configuration["Oidc:Issuer"]!);
-        if (builder.Environment.IsDevelopment())
-        {
-            options.AddDevelopmentEncryptionCertificate().AddDevelopmentSigningCertificate();
-        }
-        else
-        {
-            var signingPath = builder.Configuration["Oidc:SigningCertificatePath"];
-            var encryptionPath = builder.Configuration["Oidc:EncryptionCertificatePath"];
-            if (string.IsNullOrWhiteSpace(signingPath) || string.IsNullOrWhiteSpace(encryptionPath))
-                throw new InvalidOperationException("OIDC signing and encryption certificates must be configured outside development.");
-            var password = builder.Configuration["Oidc:CertificatePassword"];
-            options.AddSigningCertificate(X509CertificateLoader.LoadPkcs12FromFile(signingPath, password, X509KeyStorageFlags.EphemeralKeySet));
-            options.AddEncryptionCertificate(X509CertificateLoader.LoadPkcs12FromFile(encryptionPath, password, X509KeyStorageFlags.EphemeralKeySet));
-        }
-        options.UseAspNetCore()
-            .EnableAuthorizationEndpointPassthrough()
-            .EnableTokenEndpointPassthrough()
-            .EnableUserInfoEndpointPassthrough()
-            .EnableEndSessionEndpointPassthrough();
-        if (builder.Environment.IsDevelopment()) options.UseAspNetCore().DisableTransportSecurityRequirement();
-    })
-    .AddValidation(options =>
-    {
-        options.UseLocalServer();
-        options.UseAspNetCore();
-    });
 
 builder.Services.AddAuthentication(options =>
     {
@@ -224,8 +185,6 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 if (app.Configuration.GetValue("Database:SeedOnStartup", true))
 {
     await DbSeeder.SeedAsync(app.Services, app.Configuration, app.Environment);
-    await WebGisSeed.SeedAsync(app.Services, app.Configuration, app.Environment);
-    await OidcClientSeeder.SeedAsync(app.Services, app.Configuration);
 }
 
 app.UseForwardedHeaders();
@@ -264,15 +223,9 @@ app.MapGet("/health/ready", async (UamsDbContext db, CancellationToken ct) =>
     }
 }).AllowAnonymous();
 
-if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Docs:Enabled"))
-{
-    app.MapOpenApi();
-    app.MapScalarApiReference();
-}
-
 app.MapAuthEndpoints();
 app.MapMeEndpoints();
-app.MapOidcEndpoints();
+app.MapIntegrationEndpoints();
 app.MapActivityEndpoints();
 app.MapActivityGrantEndpoints();
 app.MapAccessEndpoints();
@@ -285,17 +238,6 @@ app.MapSettingsEndpoints();
 app.MapReportsEndpoints();
 app.MapHub<SessionHub>("/hubs/sessions");
 app.MapRazorPages();
-
-if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Dev:EnableSmsInbox"))
-{
-    app.MapGet("/api/v1/dev/sms", async (UamsDbContext db, string? phone, CancellationToken ct) =>
-    {
-        var query = db.SmsMessages.AsNoTracking().OrderByDescending(x => x.CreatedAtUtc).Take(30).AsQueryable();
-        var rows = await query.ToListAsync(ct);
-        if (!string.IsNullOrWhiteSpace(phone)) rows = rows.Where(x => x.PhoneNumber.Contains(phone)).ToList();
-        return Results.Ok(new { messages = rows.Select(x => new { x.PhoneNumber, x.Body, x.Status, x.CreatedAtUtc }) });
-    }).AllowAnonymous();
-}
 
 app.MapGet("/", () => Results.Redirect("/app/activities"));
 app.MapGet("/app/{**slug}", (string? slug, IWebHostEnvironment env) =>

@@ -14,7 +14,7 @@ using Uams.Host.Modules.Sessions;
 
 namespace Uams.Host.Modules.Identity;
 
-public sealed record LoginRequest(string Username, string Password, string? Subsystem, string? CaptchaId, string? CaptchaCode, string? ReturnUrl);
+public sealed record LoginRequest(string Username, string Password, string? Subsystem, string? CaptchaId, string? CaptchaCode, string? ReturnUrl, string? LoginType = null);
 public sealed record VerifyOtpRequest(Guid ChallengeId, string Code, string? ReturnUrl);
 public sealed record CompleteLogin(Guid SessionId, Guid UserId, string Username, string DisplayName, Guid SubsystemId, string SubsystemCode, string SubsystemTitle, DateTime ExpiresAtUtc, bool IsSuperAdmin);
 
@@ -53,6 +53,11 @@ public sealed class AuthService(
         var username = (request.Username ?? "").Trim();
         if (username.Length == 0 || string.IsNullOrEmpty(request.Password))
             return new AuthOutcome(400, "invalid_request", "نام کاربری و رمز عبور الزامی است");
+        var requestedType = (request.LoginType ?? "").Trim().ToLowerInvariant();
+        var requireDomain = requestedType is "domain" or "ldap" or "organizational";
+        var requireInternal = requestedType is "internal" or "password" or "local";
+        if (requestedType.Length > 0 && !requireDomain && !requireInternal)
+            return new AuthOutcome(400, "invalid_request", "نوع ورود انتخابی نامعتبر است");
 
         var subsystemCode = string.IsNullOrWhiteSpace(request.Subsystem) ? UamsSubsystemCode : request.Subsystem.Trim();
         var subsystem = await db.Subsystems.AsNoTracking().FirstOrDefaultAsync(x => x.NormalizedCode == subsystemCode.ToLowerInvariant(), ct);
@@ -104,6 +109,11 @@ public sealed class AuthService(
 
         if (user.AccountType == AccountType.Organizational)
         {
+            if (requireInternal)
+            {
+                await RecordFailureAsync(user, subsystem, username, client, "InvalidLoginType", true, true, null, ct);
+                return new AuthOutcome(422, "invalid_credentials", "نام کاربری یا رمز عبور نادرست است.");
+            }
             var org = await directory.AuthenticateAsync(user.UserName!, request.Password, ct);
             if (org.Status != OrganizationalAuthStatus.Authenticated)
             {
@@ -113,6 +123,7 @@ public sealed class AuthService(
                     OrganizationalAuthStatus.Expired => "OrgAccountExpired",
                     OrganizationalAuthStatus.NotFound => "OrgAccountNotFound",
                     OrganizationalAuthStatus.NotConfigured => "OrganizationalDirectoryUnavailable",
+                    OrganizationalAuthStatus.Unavailable => "OrganizationalDirectoryUnavailable",
                     _ => "InvalidCredentials"
                 };
                 var count = org.Status == OrganizationalAuthStatus.InvalidCredentials;
@@ -120,6 +131,7 @@ public sealed class AuthService(
                 var msg = org.Status switch
                 {
                     OrganizationalAuthStatus.NotConfigured => "ورود حساب‌های سازمانی در حال حاضر پیکربندی نشده است.",
+                    OrganizationalAuthStatus.Unavailable => "ارتباط با سامانه حساب‌های سازمانی برقرار نشد.",
                     OrganizationalAuthStatus.Disabled => StageMessage(currentSettings, "حساب سازمانی غیرفعال است."),
                     OrganizationalAuthStatus.Expired => StageMessage(currentSettings, "مهلت حساب سازمانی پایان یافته است."),
                     OrganizationalAuthStatus.NotFound => StageMessage(currentSettings, "حساب در فهرست سازمان یافت نشد یا معتبر نیست."),
@@ -128,10 +140,13 @@ public sealed class AuthService(
                 return new AuthOutcome(422, "invalid_credentials", msg);
             }
         }
-        else if (user.PasswordHash is null || !await userManager.CheckPasswordAsync(user, request.Password))
+        else
         {
-            await RecordFailureAsync(user, subsystem, username, client, "InvalidCredentials", true, true, null, ct);
-            return new AuthOutcome(422, "invalid_credentials", "نام کاربری یا رمز عبور نادرست است.");
+            if (requireDomain || user.PasswordHash is null || !await userManager.CheckPasswordAsync(user, request.Password))
+            {
+                await RecordFailureAsync(user, subsystem, username, client, requireDomain ? "InvalidLoginType" : "InvalidCredentials", true, true, null, ct);
+                return new AuthOutcome(422, "invalid_credentials", "نام کاربری یا رمز عبور نادرست است.");
+            }
         }
 
         // Credentials are valid. Re-read lock state in case it changed concurrently.
@@ -190,7 +205,7 @@ public sealed class AuthService(
                 db.OtpChallenges.Add(pending);
                 var body = currentSettings.LoginSmsTemplate.Replace("{code}", code, StringComparison.Ordinal)
                     .Replace("{minutes}", currentSettings.OtpValidityMinutes.ToString(), StringComparison.Ordinal);
-                db.SmsMessages.Add(new SmsMessage { PhoneNumber = normalizedPhone, Body = body, Status = "Queued" });
+                db.SmsMessages.Add(new SmsMessage { SenderNumber = currentSettings.SmsSenderNumber, PhoneNumber = normalizedPhone, Body = body, Status = "Queued" });
                 await db.SaveChangesAsync(ct);
             }
             return new AuthOutcome(200, "otp_required", "کد شش‌رقمی ارسال‌شده به شماره همراه خود را وارد کنید.", RequiresTwoFactor: true,
@@ -479,8 +494,7 @@ public sealed class AuthService(
         return IPAddress.TryParse(ip, out var parsed) ? parsed.ToString() : null;
     }
 
-    private static string StageMessage(OrganizationSettings currentSettings, string specific) =>
-        currentSettings.UseGenericLoginErrors ? "امکان ورود شما به سیستم وجود ندارد" : specific;
+    private static string StageMessage(OrganizationSettings currentSettings, string specific) => specific;
 
     private async Task SafeFlushAsync(CancellationToken ct)
     {

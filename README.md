@@ -1,154 +1,100 @@
-# UAMS و WebGIS — هویت سازمانی و عملیات مکانی شبکه انتقال برق
+# UAMS — سامانه مدیریت دسترسی کاربران
 
-دو محصول مستقل بر پایه سند مرجع `D:\UAMS-WebGIS.md`: **UAMS** (سامانه مدیریت دسترسی کاربران سازمانی؛ ASP.NET Core/OpenIddict/PostgreSQL-ltree) و **WebGIS** (سامانه عملیات مکانی شبکه انتقال برق؛ ASP.NET Core/PostGIS/OpenLayers/PostgreSQL مستقل). این دو فقط از طریق OIDC، API اعتبارسنجی/مجوز آنلاین و Outbox/Inbox امضاشده به هم وصل‌اند؛ هیچ جدول/پایگاه‌داده‌ای مشترک ندارند. هسته Map/Edit/Versioning/Profiles/Reports/Dashboards/Devices و یکپارچگی UAMS تحویل شده اما پیاده‌سازی WebGIS هنوز پوشش کامل پیوست W نیست؛ جزئیات صادقانه در [docs/STATUS.md](docs/STATUS.md) و ماتریس [webgis-w.md](docs/traceability/webgis-w.md) آمده است.
+مرکز هویت، ورود، نشست، مجوز، ممیزی و یکپارچه‌سازی سازمانی؛ ASP.NET Core 10، PostgreSQL 18 (`ltree` + `jsonb`)، EF Core 10، SignalR، NATS و React 19 + Ant Design RTL.
 
-## شروع سریع (Docker Compose)
-
-پیش‌نیاز: Docker Desktop/Engine با پشتیبانی Compose.
+## اجرا
 
 ```powershell
+# پیش‌نیاز: Docker Desktop
 docker compose -f infrastructure/docker/docker-compose.yml up -d --build
 ```
 
-- **UAMS:** <http://localhost:5080> — ورود توسعه `admin` / `Admin@12345` (فقط Development؛ با `UAMS_ADMIN_PASSWORD` قابل تغییر). سلامت `/health/live` و `/health/ready`؛ مستندات API در Development: `/scalar` و `/openapi/v1.json`.
-- **WebGIS:** <http://localhost:5081> (و `/app/map`) — ورود فقط از طریق UAMS OIDC. حساب‌های نمونه Development (در صورت `Seed:DemoWebGisUsers=true`): `webgisuser` (مشاهده)، `webgiseditor` (ویرایش/نسخه خصوصی) و `webgismanager` (انتشار/مدیریت) با رمز `WebGis@12345`؛ مدیر ارشد `admin` نیز همه مجوزها را دارد. سلامت `/health/ready`، مستندات Development `/scalar`.
-- **حداقل‌های WebGIS در UAMS:** زیرسامانه `WEBGIS` با ۴۰ گره فعالیت (شامل گروه `WebGIS.Areas` و سه امور نمونه)، نقش/گروه‌های «کاربر/ویرایشگر/مدیر WebGIS» با دسترسی پله‌ای امور (کاربر فقط `AM-01`، ویرایشگر `AM-01`+`AM-02`، مدیر هر سه) و کلاینت OIDC `webgis-bff`. این داده‌ها idempotent seed می‌شوند و از صفحه «فعالیت‌ها»، «نقش‌ها»، «گروه‌ها» و «کاربران» UAMS قابل مدیریت‌اند.
-- داده‌ها در volumeهای مستقل `uams_pgdata18`، `uams_checkpoints`، `uams_keys`، `uams_dataprotection` و `webgis_pgdata18` نگه داشته می‌شوند (دو container و دو کاربر/DB جدا: `uams` روی 5433 و `webgis` روی 5434).
+- UAMS: <http://localhost:15080> (ورود توسعه: `admin` / `Admin@12345`؛ در Production از `UAMS_ADMIN_PASSWORD` استفاده کنید)
+- سلامت: `/health/live` و `/health/ready`
+- NATS: `nats://localhost:14222`
+- PostgreSQL: `localhost:5433` (پایگاه‌داده `uams`)
 
-Compose فعلی برای توسعه/نمایش است (`ASPNETCORE_ENVIRONMENT=Development`) و از گواهی‌های توسعه OIDC استفاده می‌کند. استقرار Production باید طبق بخش «استقرار Production» تنظیم شود.
-
-## اجرای محلی بدون Docker برای برنامه (توسعه)
-
-پیش‌نیازها: .NET SDK 10.0.100 یا جدیدتر (این workstation آن را در `D:\tools\dotnet10` دارد)، Node.js 20.19+/22، Docker برای PostgreSQL (یا Testcontainers).
+اجرای محلی بدون Docker:
 
 ```powershell
-# ۱. PostgreSQL 18 + PostGIS/ltree
-docker run -d --name uams-postgres -e POSTGRES_USER=uams -e POSTGRES_PASSWORD=uams_dev_password -e POSTGRES_DB=uams -p 5433:5432 -v uams_pgdata18:/var/lib/postgresql postgis/postgis:18-3.6
-
-# ۲. ساخت رابط کاربری (خروجی در wwwroot/app بک‌اند)
-cd products/uams/frontend
-npm ci --legacy-peer-deps
-npm run build
-cd ../../..
-
-# ۳. اجرای بک‌اند با محیط Development (migration و seed خودکار)
-$env:ASPNETCORE_ENVIRONMENT='Development'
-$env:ASPNETCORE_URLS='http://127.0.0.1:5080'
+cd products/uams/frontend; npm ci; npm run build; cd ../../..
 dotnet run --project products/uams/backend/src/Host/Uams.Host.csproj
 ```
 
-در این workstation اگر `dotnet` پیش‌فرض نسخه قدیمی‌تری بود، از `D:\tools\dotnet10\dotnet.exe` استفاده کنید (`global.json` نسخه ۱۰ را الزام می‌کند). اجرای دستی frontend با `npm run dev` روی پورت ۵۱۷۳ پشتیبانی می‌شود (پروکسی Vite به ۵۰۸۰)؛ مسیر اصلی `http://127.0.0.1:5173/app/activities` است.
-
-### اجرای محلی WebGIS
+تست‌ها:
 
 ```powershell
-# ۱. PostgreSQL 18/PostGIS مستقل WebGIS
-docker run -d --name webgis-postgres -e POSTGRES_USER=webgis -e POSTGRES_PASSWORD=webgis_dev_password -e POSTGRES_DB=webgis -p 5434:5432 -v webgis_pgdata18:/var/lib/postgresql postgis/postgis:18-3.6
-# ۲. ساخت رابط کاربری (خروجی در wwwroot/app بک‌اند)
-cd products/webgis/frontend; npm ci --legacy-peer-deps; npm run build; cd ../../..
-# ۳. اجرای بک‌اند (Development؛ migration/seed خودکار) - UAMS باید روی 5080 در دسترس باشد
-$env:ASPNETCORE_ENVIRONMENT='Development'; $env:ASPNETCORE_URLS='http://127.0.0.1:5081'
-dotnet run --project products/webgis/backend/src/Host/WebGis.Host.csproj
-```
-
-`Oidc:Authority` توسعه `http://localhost:5080` است؛ در Compose `Oidc:InternalAuthority`/`Uams:InternalBaseUrl` به `http://uams:8080` اشاره می‌کنند و UAMS با `Oidc__Issuer=http://localhost:5080` توکن صادر می‌کند. تغییر تنظیمات OIDC/اعتبارنامه‌ها را از متغیر محیطی یا secret store انجام دهید. در Production مقادیر `Oidc__Issuer`، `Oidc__ClientSecret`، `Integration__UamsOutboxHmacSecret` و `Dashboard__LinkSigningKey` باید تأمین شوند.
-
-### فقط اجرای migration/seed
-
-```powershell
-dotnet run --project products/uams/backend/src/Host/Uams.Host.csproj -- --migrate
-```
-
-یا با ابزار EF Core (نسخه ۱۰):
-
-```powershell
-dotnet tool install dotnet-ef --global --version 10.0.16
-dotnet ef database update --project products/uams/backend/src/Host/Uams.Host.csproj --startup-project products/uams/backend/src/Host/Uams.Host.csproj
-```
-
-## آزمون‌ها
-
-```powershell
-# آزمون یکپارچه بک‌اند روی PostgreSQL/PostGIS واقعی (Docker لازم است؛ Testcontainers)
 dotnet test products/uams/backend/tests/Uams.Tests/Uams.Tests.csproj
-dotnet test products/webgis/backend/tests/WebGis.Tests/WebGis.Tests.csproj
-
-# build رابط کاربری مستقل WebGIS
-cd products/webgis/frontend; npm ci --legacy-peer-deps; npm run build; cd ../../..
-
-# اعتبارسنجی ماتریس ردیابی
-node scripts/check-traceability.mjs
-
-# آزمون مرورگر (نیازمند سرور در حال اجرا روی ۵۰۸۰)
-cd products/uams/frontend
-$env:PLAYWRIGHT_CHANNEL='chrome'   # یا بعد از نصب chromium توسط playwright حذف شود
-npm run test:e2e
 ```
 
-وضعیت واقعی اجراشده و شکاف‌ها در [docs/STATUS.md](docs/STATUS.md) ثبت شده است. آخرین نتایج: **UAMS ۱۰/۱۰** و **WebGIS ۱۶/۱۶** آزمون یکپارچه روی PostgreSQL/PostGIS واقعی؛ E2E واقعی مرورگر برای ورود OIDC کاربر WebGIS، نقشه OpenLayers، ایجاد نسخه خصوصی، ابطال زنده نشست از UAMS via Outbox/SignalR، درج با قالب، درج گروهی اتمیک و Snap دقیق موفق؛ **Playwright UAMS ۳/۳ موفق**. build هر دو فرانت‌اند موفق؛ اعتبارسنجی ماتریس‌ها موفق.
+در محیط بدون Testcontainers می‌توان پایگاه‌داده آزمون را با متغیر `UAMS_TEST_CONNECTION` معرفی کرد.
 
-## ساختار مخزن
+## قابلیت‌ها
 
-```text
-products/uams/frontend/                 React 19 + TypeScript + Vite + Ant Design RTL + TanStack Query + Zustand + Zod + i18next
-products/uams/backend/src/Host/         ASP.NET Core 10 Host؛ Modules/{Identity,Applications,Activities,Authorization,Delegation,Sessions,Security,Audit,Configuration,Integration}
-products/uams/backend/src/Host/Data/    DbContext + migrationها + seeder
-products/uams/backend/src/Host/Pages/   Login Razor Page فارسی
-products/uams/backend/tests/Uams.Tests/ xUnit + Testcontainers + آزمون‌های API
-products/uams/docs/                     مستندات محصول/راهنما
-products/webgis/frontend/               React 19 + TypeScript + Vite + Ant Design RTL + TanStack Query + Zustand + OpenLayers + i18next
-products/webgis/backend/src/Host/       ASP.NET Core 10 Host؛ Gateway/OIDC BFF + Common + Modules (Catalog/Versioning/Profiles/Operations) + Data/Migrations
-products/webgis/backend/tests/WebGis.Tests/ xUnit + Testcontainers + ۹ آزمون یکپارچه WebGIS
-packages/dotnet و packages/typescript/  رزرو مسیر برای SDKهای محصولات مصرف‌کننده (در دامنه فعلی ساخته نشده‌اند)
-infrastructure/docker/                  Dockerfile، docker-compose، env نمونه
-infrastructure/nginx/                   نمونه reverse proxy TLS و WebSocket
-docs/                                   ردیابی، معماری، ADR، ابهامات، قراردادها، برنامه و وضعیت
-scripts/check-traceability.mjs          اعتبارسنجی خودکار ماتریس‌ها
-```
+### ورود، نشست و امنیت
+- صفحه ورود فارسی راست‌به‌چپ با برند شرکت، لوگو و نسخه؛ انتخاب نوع ورود «کاربر داخلی (رمز عبور)» یا «کاربر دامنه / LDAP».
+- ورود داخلی با رمز (Policy پیچیدگی قابل تنظیم)؛ ورود سازمانی با bind/جست‌وجوی LDAP v3 روی LDAP/LDAPS.
+- کپچای تصویری شرطی یا دائمی، قفل حساب و قفل موقت مبدأ/IP پس از تلاش ناموفق، محدودیت بازه‌های IP مجاز.
+- کنترل فعال بودن، تاریخ انقضا و اعتبار اطلاعات حساب در ورود و در هر اعتبارسنجی نشست.
+- ورود دومرحله‌ای پیامکی با کد شش‌رقمی، انقضا و شمارش معکوس؛ ارسال از طریق درگاه HTTP پیامک قابل پیکربندی.
+- صدور JWT (HS256) مبتنی بر نشست فعال و اعتبارسنجی آنلاین توکن؛ یک نشست فعال برای هر کاربر در هر زیرسامانه.
+- خروج عادی، خروج بی‌فعالیتی، انقضای نشست و ابطال دستی نشست؛ اعلان زنده پایان نشست در مرورگر با SignalR.
+- ثبت ورود موفق، ورود ناموفق با علت و انواع خروج (عادی/غیرعادی/اجباری).
 
-## قابلیت‌های کلیدی پیاده‌شده
+### پنل و دسترسی
+- رابط فارسی RTL با تقویم شمسی؛ منوی مبتنی بر گره‌های دسترسی مجاز؛ صفحه و پیام عدم دسترسی.
+- درخت فعالیت با بارگذاری تدریجی (`/api/v1/activities/tree?lazy=true&parentId=...`).
+- ایجاد، ویرایش و حذف گره فقط توسط مدیر ارشد؛ ساخت خودکار زیرسامانه هنگام ساخت گره سطح سیستم.
+- ورود و خروجی JSON درخت فعالیت؛ اعطا به کاربر/گروه با ارث به پایین‌دست؛ سلب دسترسی با منع صریح؛ اتصال نقش به گره.
+- درخت دسترسی مؤثر با وضعیت‌های مجاز/منع/خارج از زیرسامانه/غیرفعال و به‌روزرسانی دستی سطح دسترسی.
 
-- ورود فارسی RTL با حساب داخلی، CAPTCHA پنج‌حرفی، OTP شش‌رقمی (صف پیامک)، قفل حساب/مبدأ، محدودیت بازه IP، سیاست رمز، صفحه ورود با نام/نشان سازمان، نسخه و پیام‌های دقیق.
-- نشست مرجع در DB: یک نشست فعال برای هر کاربر/زیرسامانه، خاتمه فقط همان زیرسامانه در ورود مجدد، بی‌فعالیتی مشترک بین تب‌ها با Heartbeat جدا، SignalR برای ابطال زنده، ابطال آنلاین توکن‌های Bearer.
-- مدیریت فعالیت‌ها به‌صورت درخت `ltree` با GiST، جلوگیری از چرخه در DB، انتقال JSON ساختار با حفظ جایگاه/ویژگی‌ها، فعالیت ورود محافظت‌شده.
-- مجوز رابطه‌ای چهارمسیره با منع مقدم، اعطای مجدد همان تخصیص، خواندن از نمای مؤثر نسخه‌دار، حالت خودکار/دستی/روزانه، درخت رنگی و بررسی batch برای چند کاربر/فعالیت.
-- چرخه عمر کاربران (داخلی/سازمانی با آداپتور)، گروه‌ها، نقش‌ها، مدیران زیرسامانه؛ خروجی اکسل کاربران/گروه‌ها/نقش‌ها/مدیران؛ Outbox `WorkspaceRequested` در ایجاد ویرایشگر.
-- تنظیمات سازمان و سیاست‌های امنیتی، بازه‌های IP، پرچم‌های ویژگی، گزارش‌های ورود/خروج، فعالیت کاربران، تغییرات، خطاها و بررسی صحت زنجیره هش با checkpoint بیرونی.
-- OIDC: discovery، Authorization Code + PKCE، Refresh، Client Credentials، userinfo و end-session؛ APIهای نسخه‌دار `/api/v1` با ProblemDetails.
-- **WebGIS:** نقشه OpenLayers با کاتالوگ داینامیک چهار نوع موجودیت/چهار لایه و ۸۱ عارضه نمونه ۲۳۰kV (۲۵ دکل، ۴۲ خط انتقال، ۶ پست و ۸ ترانسفورماتور قدرت) با چیدمان شبکه انتقال سه‌اموری و منابع پست؛ **سیمبولوژی پیشرفته لایه‌ها:** نمادهای برداری نقطه (دایره/مثلث/مربع/لوزی/ستاره/صلیب) یا **تصویر PNG سفارشی** (آپلود PNG تا ۵۱۲KB و ۱۰۲۴×۱۰۲۴ با اعتبارسنجی سمت سرور و ذخیره به‌صورت data URL در استایل لایه)، رنگ/ضخامت/شفافیت، نوع خط (پیوسته/خط‌چین/نقطه‌چین) و **هاشور چندضلعی‌ها** (مورب، ضربدری، افقی، عمودی، نقطه‌ای با رنگ/شفافیت/فاصله قابل تنظیم)؛ راهنمای نماد واقعی در سایدبار لایه‌ها و ویرایشگر سیمبولوژی با پیش‌نمایش زنده (فقط مدیران دارای مجوز مدیریت لایه‌ها)؛ **لایه‌ها به‌صورت درختی/دسته‌بندی‌شده** هستند (نمونه: «تجهیزات خط» شامل دکل‌های انتقال و خطوط انتقال هوایی، «تجهیزات پست» شامل پست‌های انتقال؛ پشتیبانی از چند سطح زیرگروه، جمع‌کردن/بازکردن گروه و چک‌باکس گروهی با حالت نیمه‌انتخاب)؛ **درج با قالب ترکیبی (Composite Template):** کاربر در یک نسخه خصوصی یک مدل نمونه را می‌کشد (مثلاً یک پست به‌همراه دو ترانسفورماتور قدرت در موقعیت‌های دلخواه) و با دکمه «ثبت قالب ترکیبی از مدل ترسیم‌شده» والد و هر تعداد تجهیز فرزند (نقطه/خط/چندضلعی با هر نوع تجهیز) را انتخاب و به‌عنوان قالب ذخیره می‌کند؛ موقعیت و شکل فرزندان نسبت به والد (متر) و مقادیر مشخصاتشان ثبت می‌شود. بعد از آن در فرم درج همان نوع والد، با انتخاب قالب ترکیبی و رسم فقط هندسه والد، سرور در همان تراکنش والد و همه تجهیزات همراه را با کدهای مشتق‌شده (`PARENT-1`, `PARENT-2` …) درج می‌کند؛ فرم درج تعداد تجهیزات همراه را نمایش می‌دهد و درج گروهی نیز از قالب ترکیبی پشتیبانی می‌کند. قالب نمونه «پست ۲۳۰ کیلوولت با دو ترانسفورماتور قدرت» در Seeder ساخته می‌شود؛ ساخت قالب ترکیبی برای کاربران دارای مجوز درج/قالب (ویرایشگر و مدیر) و استفاده از آن برای دارنده `WebGIS.Templates.Execute` مجاز است.؛ **ورود و خروج داده‌های مکانی (صفحه «ورود و خروج داده»):** خروجی یک لایه، خروجی کل شبکه (همه لایه‌ها در یک فایل؛ GeoJSON/KML/KMZ یکپارچه، GDB چندلایه یا ZIP چند Shapefile) و خروجی محدوده دلخواه با رسم پلیگون روی نقشه همراه پیش‌نمایش تعداد تجهیزات هر لایه؛ همه با رعایت دسترسی امور و به Shapefile (ZIP)، KML، KMZ، File Geodatabase (GDB در ZIP) و GeoJSON؛ ورود همان فرمت‌ها و MDB (Personal Geodatabase با GDAL/PGeo و MDBTools) به‌صورت لایه جدید با طرح‌واره خودکار از فیلدهای فایل، تخصیص به امور انتخابی و ثبت در یک بازنگری جدید؛ تبدیل فرمت در همان کانتینر WebGIS با GDAL/OGR انجام می‌شود و ورود داده به مجوز `WebGIS.Field.Import` نیاز دارد؛ **نوار ابزار بالای نقشه کاملاً ایکونی** با Tooltip و Popoverهای کشویی برای انتخاب نقشه پایه/نوع اندازه‌گیری؛ **سایدبار منوی اصلی و سایدبار لایه‌ها/امور هر دو قابل بستن و بازکردن‌اند:** منوی اصلی (سمت راست) با دکمه متنی «بستن منو / باز کردن منو» در هدر، و پنل لایه‌ها/امور با دکمه «بستن» در بالای پنل یا آیکون نوار ابزار؛ پس از بستن پنل نقشه، دکمه شناور «پنل لایه‌ها و امور» روی گوشه نقشه برای بازکردن ظاهر می‌شود و وضعیت نمایش آن‌ها در مرورگر ذخیره می‌شود؛ **شروع ویرایش یک‌کلیکی** (ساخت نسخه خصوصی، فعال‌سازی لایه مقصد و ابزار درج)، ویرایش در نسخه خصوصی (Draw/Modify/فرم داینامیک/حذف) با اعتبارسنجی کامل سمت سرور؛ **Snapping رئوس/لبه‌ها** (قابل خاموش/روشن)؛ **قالب درج** با پیش‌پرکردن attrs (API مدیریت قالب + چهار قالب نمونه)؛ **درج گروهی** چند هندسه با یک قالب/مشخصات مشترک و ثبت اتمیک دسته‌ای؛ **ابزار اندازه‌گیری فاصله/مساحت**؛ **ابزار اطلاعات تجهیز (i) در نوار ابزار:** با فعال‌کردن آن و کلیک روی عارضه، اطلاعات کامل تجهیز در یک مودال (کد، امور، نوع، لایه، هندسه، منبع، بازنگری و همه فیلدهای طرح‌واره + دکمه بزرگ‌نمایی) نمایش داده می‌شود و کلیک عادی روی عارضه دیگر پنل اطلاعات باز نمی‌کند؛ **جدول کامل داده‌های هر لایه** تنها جدول برنامه است و در پنل پایین‌چسبیده به صفحه (Dock) با انتخاب لایه، جست‌وجو، مرتب‌سازی، صفحه‌بندی و ستون‌های داینامیک نمایش داده می‌شود؛ ارتفاع آن با کشیدن دستگیره بالا/پایین قابل تغییر است (دوبار کلیک = اندازه پیش‌فرض، ذخیره ارتفاع در مرورگر) و کلیک روی سطر آن همان مودال اطلاعات تجهیز را باز می‌کند؛ Reconcile سه‌طرفه/حل تعارض/انتشار اتمیک با تاریخچه، advisory lock و رد replay؛ پروفایل‌های نقشه؛ گزارش‌های overall/layer؛ کاتالوگ داشبورد با API مدیریت و پیوند نمایش موقت امضاشده/بدون کش؛ رجیستری دستگاه با اعتبارنامه هش‌شده و نمایش یک‌باره؛ UI فارسی RTL، ورود OIDC از UAMS، ابطال زنده SignalR؛ **امور/محدوده سازمانی** با حدود دسترسی از UAMS و پنهان‌سازی کامل تجهیزات امور غیرمجاز در نقشه/API/گزارش؛ لیست امور قابل دسترسی در سایدبار لایه‌ها با چک‌باکس خاموش/روشن (اعمال هم‌زمان روی نقشه، شمارش لایه‌ها و جدول لایه). عملیات مکانی سرور (Buffer/Clip/Overlay)، بسته میدان و پنج گزارش رسمی همچنان پیاده نشده‌اند (جزئیات در STATUS و ماتریس W).
+### کاربران، گروه‌ها، نقش‌ها و مدیران
+- CRUD و فهرست کاربران؛ مخفی بودن حساب‌های سیستمی/رزرو و ممنوعیت نام‌های رزروشده.
+- تغییر رمز کاربر و تغییر رمز مدیر ارشد با تأیید هویت؛ عضویت کاربر در گروه‌ها و نقش‌ها.
+- خروجی Excel کاربران، گروه‌ها، نقش‌ها و مدیران.
+- CRUD گروه و نقش در محدوده زیرسامانه؛ تعریف مدیر زیرسامانه و محدود شدن عملیات به زیرسامانه‌های تحت مدیریت؛ حذف مدیر فقط توسط مدیر ارشد.
 
-## استقرار Production (خلاصه)
+### تنظیمات، ممیزی و یکپارچه‌سازی
+- تنظیم اعتبار نشست، اعتبار توکن JWT، رمز پیچیده، کپچا، قفل، بی‌فعالیتی، ۲FA و پیامک؛ مدیریت بازه‌های IP.
+- گزارش ورود/خروج، فعالیت کاربر، تغییر ویژگی‌ها و خطاها؛ بررسی صحت زنجیره هش لاگ‌ها؛ پیامک هشدار حجم لاگ.
+- فهرست نشست‌های فعال و خاتمه دستی؛ API یکپارچه‌سازی شامل ورود، کپچا، اعتبار توکن، خروج، دسترسی و اطلاعات کاربر.
+- RPC گروه‌های کاربر (`uams.rpc.user-groups`) و رویداد `uams.session.revoked` روی گذرگاه پیام NATS.
+- بسته کلاینت دات‌نت `Uams.Client` (HTTP + گذرگاه پیام) در `products/uams/client/Uams.Client` و بسته آماده در `artifacts/Uams.Client.1.0.0.nupkg`.
+- راهنمای PDF فارسی، لوگوی شرکت و Health check.
+- ماژول GIS: هنگام ایجاد کاربر ویرایشگر در زیرسامانه نیازمند ویرایشگر و فعال بودن ماژول، درخواست `WorkspaceRequested` در همان تراکنش ثبت و روی گذرگاه پیام منتشر می‌شود.
 
-1. محیط `Production`، اتصال DB از secret store، `Security__OtpPepper` و `Seed__AdminPassword` (فقط برای اولین seed) از محیط؛ هیچ رمز پیش‌فرض Production وجود ندارد.
-2. گواهی‌های PFX امضا و رمزنگاری OIDC و رمز آن‌ها (`Oidc__SigningCertificatePath`, `Oidc__EncryptionCertificatePath`, `Oidc__CertificatePassword`) و نگهداری پایدار کلیدهای Data Protection (`DataProtection__KeysPath`) و کلید HMAC Outbox (`Integration__OutboxHmacSecret`).
-3. TLS در Nginx داخلی (نمونه در [infrastructure/nginx/uams.conf](infrastructure/nginx/uams.conf))؛ ForwardedHeaders فقط با `ForwardedHeaders__KnownProxies`.
-4. مقصد Outbox (`Integration__WebGISOutboxUrl`) و سرویس‌دهنده SMS/Federation واقعی؛ محل مستقل/WORM برای checkpointها؛ migration کنترل‌شده پیش از ترافیک؛ پشتیبان WAL/PITR.
-5. مستندات API/Scalar در Production به‌صورت پیش‌فرض خاموش است (`Docs__Enabled=false`).
-6. **WebGIS Production:** `Oidc__Authority` عمومی، `Oidc__InternalAuthority` اختیاری، `Oidc__ClientSecret` از secret store، `Integration__UamsOutboxHmacSecret` مشترک با UAMS، `Dashboard__LinkSigningKey`، `Dashboard__BiBaseUrl` در صورت وجود BI؛ `Database__MigrateOnStartup` را تحت کنترل migration قرار دهید؛ DataProtection/TicketStore در حافظه فعلاً تک‌نمونه است (مقیاس افقی نیاز به store پایدار دارد)؛ گواهی‌های OIDC UAMS در Production باید PFX پایدار باشند.
+## API یکپارچه‌سازی
 
-جزئیات بیشتر در [docs/architecture.md](docs/architecture.md)، [docs/plan.md](docs/plan.md)، [docs/requirements/ambiguities.md](docs/requirements/ambiguities.md) و [docs/STATUS.md](docs/STATUS.md).
+| متد | مسیر | توضیح |
+|---|---|---|
+| GET | `/api/v1/integration/captcha?subsystem=...` | دریافت کپچا |
+| POST | `/api/v1/integration/login` | ورود داخلی/دامنه؛ خروجی JWT یا چالش OTP |
+| POST | `/api/v1/integration/login/otp` | تأیید OTP و دریافت JWT |
+| POST | `/api/v1/integration/token/validate` | اعتبارسنجی آنلاین JWT (هدر Bearer یا بدنه `token`) |
+| POST | `/api/v1/integration/logout` | خروج و ابطال نشست با JWT |
+| GET | `/api/v1/integration/user-info` | اطلاعات کاربر، گروه‌ها و نقش‌ها با JWT |
+| POST | `/api/v1/integration/access` | بررسی دسترسی فعالیت‌ها با JWT |
 
-## مستندات
+نمونه‌های استفاده در [کلاینت](products/uams/client/Uams.Client/README.md) و [راهنمای کاربر](products/uams/docs/user-guide-fa.md) آمده است.
 
-| سند | محتوا |
+## پیکربندی
+
+| کلید | کاربرد |
 |---|---|
-| [docs/traceability/README.md](docs/traceability/README.md) | راهنمای ماتریس‌های ردیابی و شمارش‌ها |
-| [docs/traceability/uams.md](docs/traceability/uams.md) | ۵۴۵ الزام پیوست U با وضعیت و شاهد |
-| [docs/traceability/webgis-w.md](docs/traceability/webgis-w.md) | ۶۸۱ الزام پیوست W با وضعیت تحویل مرحله‌ای/شکاف‌ها |
-| [docs/traceability/shared.md](docs/traceability/shared.md) | ۴۹۴ الزام فصل‌های ۱–۱۰، G01–G13، T01–T10 و M0–M6 |
-| [docs/requirements/ambiguities.md](docs/requirements/ambiguities.md) | تعارض‌ها، ابهامات، تصمیم‌های باز و شکاف‌ها |
-| [docs/architecture.md](docs/architecture.md) | معماری، وابستگی ماژول‌ها و امنیت |
-| [docs/data-model.md](docs/data-model.md) | مدل داده، جدول‌ها، قیدها، ایندکس‌ها و triggerها |
-| [docs/contracts/openapi.yaml](docs/contracts/openapi.yaml) | قرارداد API نسخه ۱ |
-| [docs/contracts/events/README.md](docs/contracts/events/README.md) | قرارداد رویدادها و JSON Schemaها |
-| [docs/adr/](docs/adr/) | ADRهای ۰۰۰۱ تا ۰۰۰۴ |
-| [docs/plan.md](docs/plan.md) | برنامه اجرایی M0 تا M6 |
-| [docs/STATUS.md](docs/STATUS.md) | وضعیت UAMS+WebGIS، فرمان‌های اجراشده، نتایج، شکاف‌ها و قدم بعد |
-| [products/webgis/docs/BASEMAP_API.md](products/webgis/docs/BASEMAP_API.md) | قرارداد API ماژول مدیریت نقشه پایه، کاشی امن، چاپ و مدیریت |
-| [products/webgis/docs/BASEMAP_DEPLOYMENT.md](products/webgis/docs/BASEMAP_DEPLOYMENT.md) | پیکربندی، افزودن XYZ/WMTS، استقرار آفلاین، migration/rollback و آزمون‌ها |
-| [products/webgis/docs/openapi/basemap.yaml](products/webgis/docs/openapi/basemap.yaml) | OpenAPI ماژول Basemap |
-| [products/uams/docs/user-guide-fa.md](products/uams/docs/user-guide-fa.md) | راهنمای کاربر (همان سند قابل دریافت از UI) |
+| `Security:OtpPepper` | کلید HMAC کد پیامکی (اجباری در Production) |
+| `Security:JwtSigningKey` | کلید امضای JWT، حداقل ۳۲ نویسه (اجباری در Production) |
+| `MessageBus:Enabled` / `Url` / `SubjectPrefix` | گذرگاه NATS؛ در Compose فعال است |
+| `Sms:ProviderUrl` / `Sms:ApiKey` | درگاه HTTP ارسال پیامک؛ در نبود آن پیام‌ها در صف می‌مانند |
+| `Sms__ProviderUrl` و ... | معادل متغیر محیطی تنظیمات بالا |
+| `Ldap:Enabled`، `Host`، `Port`، `UseSsl`، `IgnoreCertificateErrors`، `BindDn`، `BindPassword`، `UserBaseDn`، `UserFilter`، `DisplayNameAttribute` | اتصال LDAP/Active Directory |
+| `ConnectionStrings:Uams` | اتصال PostgreSQL |
+| `Audit:CheckpointDirectory` / `DataProtection:KeysPath` | مسیر پایدار نقطه بازرسی و کلیدها |
 
-## هشدار توسعه
+## ساختار
 
-رمزها، راز کلاینت‌های OIDC (`dev-webgis-secret-change-me`)، pepper، کلیدهای HMAC/امضای پیوند داشبورد، رمز حساب‌های نمونه و پایگاه‌های داده Development فقط برای اجرای محلی‌اند و نباید در Production استفاده شوند. حساب ارشد و کاربران نمونه WebGIS نیز باید غیرفعال/تغییر داده شوند. هیچ وابستگی زمان اجرا به CDN یا اینترنت عمومی وجود ندارد (فونت‌ها و OpenLayers بومی bundle شده‌اند).
+- `products/uams/backend/src/Host` — میزبان ASP.NET Core و ماژول‌های Identity، Authorization، Activities، Delegation، Sessions، Security، Audit، Configuration، Integration.
+- `products/uams/frontend` — رابط React؛ خروجی build در `wwwroot/app`.
+- `products/uams/backend/tests/Uams.Tests` — آزمون‌های یکپارچه.
+- `products/uams/client/Uams.Client` — کلاینت NuGet.
+- `products/uams/docs` — راهنمای کاربر؛ PDF سرو‌شده در `wwwroot/help/uams-guide.pdf`.
+- `docs/traceability/uams.md` — ماتریس دقیق قابلیت‌ها؛ [docs/STATUS.md](docs/STATUS.md) — نتیجه بررسی‌ها.

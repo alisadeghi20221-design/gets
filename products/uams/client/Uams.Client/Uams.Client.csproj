@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Uams.Client</RootNamespace>
+    <AssemblyName>Uams.Client</AssemblyName>
+    <Version>1.0.0</Version>
+    <PackageId>Uams.Client</PackageId>
+    <Authors>UAMS</Authors>
+    <Description>Typed client for UAMS integration HTTP API, user-groups RPC and session-revoked events over the message bus.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+</Project>

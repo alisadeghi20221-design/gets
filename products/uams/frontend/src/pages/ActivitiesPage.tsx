@@ -41,19 +41,49 @@ export default function ActivitiesPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const treeQuery = useQuery({
-    queryKey: ['activity-tree'],
-    queryFn: () => api<{ activities: any[]; canManageStructure: boolean }>('/api/v1/activities/tree'),
+    queryKey: ['activity-tree', 'root'],
+    queryFn: () => api<{ activities: any[]; canManageStructure: boolean }>('/api/v1/activities/tree?lazy=true'),
     enabled: canManage,
   });
-  const activities: any[] = treeQuery.data?.activities ?? [];
+  const [treeNodes, setTreeNodes] = useState<Record<string, any>>({});
+  const [loadedParents, setLoadedParents] = useState<Set<string>>(new Set(['__root__']));
+  const activities: any[] = useMemo(() => Object.values(treeNodes), [treeNodes]);
   const selected = activities.find((a) => a.id === selectedId) ?? null;
 
   useEffect(() => {
-    if (!selectedId && activities.length > 0) {
-      const root = activities.find((a) => a.parentId == null);
+    if (!treeQuery.data?.activities) return;
+    setTreeNodes((prev) => {
+      const next = { ...prev };
+      for (const row of treeQuery.data!.activities) next[row.id] = row;
+      return next;
+    });
+  }, [treeQuery.data]);
+
+  useEffect(() => {
+    if (!selectedId && treeQuery.data?.activities?.length) {
+      const root = treeQuery.data.activities.find((a: any) => a.parentId == null);
       if (root) setSelectedId(root.id);
     }
-  }, [activities, selectedId]);
+  }, [treeQuery.data, selectedId]);
+
+  const loadChildren = async (parentId: string | null, force = false) => {
+    const key = parentId ?? '__root__';
+    if (!force && loadedParents.has(key) && key !== '__root__') return;
+    const query = parentId ? `/api/v1/activities/tree?lazy=true&parentId=${encodeURIComponent(parentId)}` : '/api/v1/activities/tree?lazy=true';
+    const data = await api<{ activities: any[]; canManageStructure: boolean }>(query);
+    setTreeNodes((prev) => {
+      const next = { ...prev };
+      for (const row of data.activities) next[row.id] = row;
+      return next;
+    });
+    setLoadedParents((prev) => new Set(prev).add(key));
+  };
+
+  const onLoadData = async (node: { key: React.Key }) => {
+    const id = String(node.key);
+    if (loadedParents.has(id)) return;
+    await loadChildren(id);
+  };
 
   const visibleTreeItems = useMemo(() => {
     if (!search.trim()) return activities;
@@ -70,28 +100,34 @@ export default function ActivitiesPage() {
 
   const treeData = useMemo<DataNode[]>(() => {
     const byParent = new Map<string, any[]>();
-    const ids = new Set(visibleTreeItems.map((a) => a.id));
-    for (const item of visibleTreeItems) {
+    const rows = search.trim() ? visibleTreeItems : activities;
+    const ids = new Set(rows.map((a) => a.id));
+    for (const item of rows) {
       const key = item.parentId && ids.has(item.parentId) ? item.parentId : '__root__';
       if (!byParent.has(key)) byParent.set(key, []);
       byParent.get(key)!.push(item);
     }
     const build = (parent: string): DataNode[] => (byParent.get(parent) ?? [])
       .sort((a, b) => (a.sortOrder - b.sortOrder) || String(a.title).localeCompare(String(b.title), 'fa'))
-      .map((activity) => ({
-        key: activity.id,
-        title: (
-          <span className={`activity-tree-title ${!activity.isEnabled ? 'disabled' : ''}`}>
-            {activity.isLoginActivity ? <LoginOutlined /> : activity.hasChildren ? <ApartmentOutlined /> : <SafetyOutlined />}
-            <span>{activity.title}</span>
-            {activity.isLoginActivity ? <Tag color="cyan" className="tiny-tag">ورود</Tag> : null}
-            {!activity.isEnabled ? <Tag className="tiny-tag">غیرفعال</Tag> : null}
-          </span>
-        ),
-        children: build(activity.id),
-      }));
+      .map((activity) => {
+        const children = build(activity.id);
+        const isLeaf = search.trim() ? children.length === 0 : !activity.hasChildren;
+        return {
+          key: activity.id,
+          isLeaf,
+          title: (
+            <span className={`activity-tree-title ${!activity.isEnabled ? 'disabled' : ''}`}>
+              {activity.isLoginActivity ? <LoginOutlined /> : activity.hasChildren ? <ApartmentOutlined /> : <SafetyOutlined />}
+              <span>{activity.title}</span>
+              {activity.isLoginActivity ? <Tag color="cyan" className="tiny-tag">ورود</Tag> : null}
+              {!activity.isEnabled ? <Tag className="tiny-tag">غیرفعال</Tag> : null}
+            </span>
+          ),
+          children: children.length > 0 ? children : undefined,
+        };
+      });
     return build('__root__');
-  }, [visibleTreeItems]);
+  }, [activities, visibleTreeItems, search]);
 
   const refreshAll = async () => {
     await Promise.all([
@@ -131,8 +167,9 @@ export default function ActivitiesPage() {
       });
       message.success('فعالیت با موفقیت ایجاد شد');
       setCreateOpen(false);
+      if (created?.parentId) await loadChildren(created.parentId, true);
+      else await queryClient.invalidateQueries({ queryKey: ['activity-tree', 'root'] });
       if (created?.id) setSelectedId(created.id);
-      await queryClient.invalidateQueries({ queryKey: ['activity-tree'] });
       await queryClient.invalidateQueries({ queryKey: ['menu'] });
     } catch (error) { showApiError(error); } finally { setSaving(false); }
   };
@@ -167,11 +204,19 @@ export default function ActivitiesPage() {
 
   const deleteSelected = async () => {
     if (!selected) return;
+    const parentId = selected.parentId ?? null;
     try {
       await api(`/api/v1/activities/${selected.id}`, { method: 'DELETE' });
       message.success('فعالیت حذف شد');
       setSelectedId(null);
-      await refreshAll();
+      setTreeNodes((prev) => {
+        const next = { ...prev };
+        delete next[selected.id];
+        return next;
+      });
+      if (parentId) await loadChildren(parentId, true);
+      else await queryClient.invalidateQueries({ queryKey: ['activity-tree', 'root'] });
+      await queryClient.invalidateQueries({ queryKey: ['menu'] });
     } catch (error) { showApiError(error); }
   };
 
@@ -246,7 +291,7 @@ export default function ActivitiesPage() {
               <Input.Search allowClear placeholder="جست‌وجوی عنوان یا نام انگلیسی" value={search} onChange={(e) => setSearch(e.target.value)} style={{ marginBottom: 10 }} />
               {treeQuery.isLoading ? <div className="center-pad">در حال بارگذاری…</div> : null}
               {treeData.length > 0 ? (
-                <Tree blockNode showLine={{ showLeafIcon: false }} defaultExpandAll treeData={treeData} selectedKeys={selectedId ? [selectedId] : []}
+                <Tree blockNode showLine={{ showLeafIcon: false }} treeData={treeData} loadData={onLoadData} selectedKeys={selectedId ? [selectedId] : []}
                   onSelect={(keys) => { if (keys[0]) setSelectedId(String(keys[0])); }} />
               ) : (!treeQuery.isLoading ? <Empty description="فعالیتی یافت نشد" /> : null)}
             </Card>

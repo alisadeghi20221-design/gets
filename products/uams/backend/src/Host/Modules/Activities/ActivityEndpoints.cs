@@ -49,15 +49,22 @@ public static partial class ActivityEndpoints
         if (errors.Count > 0) throw DomainException.BadRequest("پارامتر های ارسالی معتبر نیستند", errors: errors);
     }
 
-    private static async Task<IResult> GetTree(HttpContext ctx, UamsDbContext db, AuthorizationService authz, CancellationToken ct)
+    private static async Task<IResult> GetTree(bool? lazy, Guid? parentId, HttpContext ctx, UamsDbContext db, AuthorizationService authz, CancellationToken ct)
     {
         await PortalGuard.RequireAsync(ctx, db, authz, "Activities", ct);
         var actorId = ctx.User.UserId();
         var managed = await authz.GetManagedSubsystemIdsAsync(actorId, ct);
-        var subsystems = await db.Subsystems.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-        var activities = await db.Activities.AsNoTracking().Where(a => managed.Contains(a.SubsystemId))
-            .OrderBy(a => a.SortOrder).ThenBy(a => a.Title).ToListAsync(ct);
-        var childIds = activities.Where(a => a.ParentId is not null).Select(a => a.ParentId!.Value).ToHashSet();
+        var lazyMode = lazy == true;
+        var query = db.Activities.AsNoTracking().Where(a => managed.Contains(a.SubsystemId));
+        if (lazyMode) query = query.Where(a => a.ParentId == parentId);
+        var activities = await query.OrderBy(a => a.SortOrder).ThenBy(a => a.Title).ToListAsync(ct);
+        var ids = activities.Select(a => a.Id).ToList();
+        var childParents = lazyMode && ids.Count > 0
+            ? await db.Activities.AsNoTracking().Where(a => a.ParentId != null && ids.Contains(a.ParentId.Value)).Select(a => a.ParentId!.Value).Distinct().ToListAsync(ct)
+            : await db.Activities.AsNoTracking().Where(a => managed.Contains(a.SubsystemId) && a.ParentId != null).Select(a => a.ParentId!.Value).Distinct().ToListAsync(ct);
+        var childIds = childParents.ToHashSet();
+        var subsystemIds = activities.Select(a => a.SubsystemId).Distinct().ToList();
+        var subsystems = await db.Subsystems.AsNoTracking().Where(s => subsystemIds.Contains(s.Id)).ToDictionaryAsync(x => x.Id, ct);
         var isSuper = await authz.IsSuperAdminAsync(actorId, ct);
         var rows = activities.Select(a =>
         {

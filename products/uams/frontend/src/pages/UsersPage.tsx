@@ -56,7 +56,6 @@ export default function UsersPage() {
     form.resetFields();
     form.setFieldsValue({
       accountType: meta?.enableOrganizationalAccounts ? 'Organizational' : 'Internal',
-      subsystemId: subsystems[0]?.id, isEditor: false, isActive: true, createWindowsAccount: false,
     });
     setEditOpen(true);
   };
@@ -89,7 +88,6 @@ export default function UsersPage() {
             ...base, username: values.username, accountType: values.accountType,
             password: values.accountType === 'Internal' ? values.password : undefined,
             confirmPassword: values.accountType === 'Internal' ? values.confirmPassword : undefined,
-            createWindowsAccount: meta?.enableWindowsWorkstationAccountOption ? !!values.createWindowsAccount : false,
           },
         });
         message.success(result.workspaceRequested ? 'حساب ایجاد شد و درخواست فضای کاری ویرایشگر در صف قرار گرفت' : 'حساب کاربری با موفقیت ایجاد شد');
@@ -224,10 +222,8 @@ export default function UsersPage() {
           <div className="two-col">
             {chosenSubsystem?.requiresEditor ? <Form.Item name="isEditor" valuePropName="checked" label="ویرایشگر"><Switch checkedChildren="بله" unCheckedChildren="خیر" /></Form.Item> : <div />}
             {editing ? <Form.Item name="isActive" valuePropName="checked" label="وضعیت حساب"><Switch checkedChildren="فعال" unCheckedChildren="غیرفعال" /></Form.Item> : null}
-            {!editing && meta?.enableWindowsWorkstationAccountOption ? <Form.Item name="createWindowsAccount" valuePropName="checked" label="حساب کاری رایانه"><Switch checkedChildren="بله" unCheckedChildren="خیر" /></Form.Item> : null}
           </div>
           {!editing && meta?.enableEditorWorkspace ? <div className="form-hint">در صورت انتخاب ویرایشگر برای زیرسامانه‌ای که به ویرایشگر نیاز دارد، درخواست ایجاد فضای کاری در صف یکپارچه‌سازی ثبت می‌شود؛ ناموفق بودن تحویل، حساب را حذف نمی‌کند.</div> : null}
-          {!editing && meta?.enableWindowsWorkstationAccountOption ? <div className="form-hint">انتخاب ایجاد حساب کاری رایانه در کنار حساب محصول، به‌تنهایی به معنی ایجاد آن حساب سیستمی نیست؛ این یکپارچه‌سازی در این نسخه انجام نمی‌شود.</div> : null}
         </Form>
       </Modal>
 

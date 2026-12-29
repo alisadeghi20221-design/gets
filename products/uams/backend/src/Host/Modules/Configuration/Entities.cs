@@ -9,6 +9,7 @@ public sealed class OrganizationSettings
     public string OrganizationName { get; set; } = "سازمان نمونه";
     public string? AdminMobile { get; set; }
     public int SessionValidityHours { get; set; } = 8;
+    public int TokenValidityMinutes { get; set; } = 60;
     public int IdleTimeoutMinutes { get; set; } = 30;
     public int OtpValidityMinutes { get; set; } = 3;
     public int CaptchaThreshold { get; set; } = 3;
@@ -25,8 +26,6 @@ public sealed class OrganizationSettings
     public bool EnableActivityStructureTransfer { get; set; } = true;
     public bool EnableUserActivityLogging { get; set; }
     public bool ShowErrorReports { get; set; }
-    public bool UseGenericLoginErrors { get; set; }
-    public bool EnableWindowsWorkstationAccountOption { get; set; }
     public string VersionNotes { get; set; } = "نسخه ۱٫۰ — سامانه مدیریت دسترسی سازمانی (UAMS)";
     public Guid? UpdatedByUserId { get; set; }
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;

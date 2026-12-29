@@ -14,45 +14,43 @@ namespace Uams.Tests;
 
 public sealed class UamsApiFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _database = new PostgreSqlBuilder()
-        .WithImage("postgis/postgis:18-3.6")
-        .WithDatabase("uams_test")
-        .WithUsername("uams")
-        .WithPassword("uams_test_password")
-        .Build();
+    private readonly PostgreSqlContainer? _database = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("UAMS_TEST_CONNECTION"))
+        ? new PostgreSqlBuilder()
+            .WithImage("postgis/postgis:18-3.6")
+            .WithDatabase("uams_test")
+            .WithUsername("uams")
+            .WithPassword("uams_test_password")
+            .Build()
+        : null;
     private string _tempRoot = "";
 
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
-    public string ConnectionString => _database.GetConnectionString();
+    public string ConnectionString => _database?.GetConnectionString() ?? Environment.GetEnvironmentVariable("UAMS_TEST_CONNECTION")!;
     public string AdminUsername => "admin";
     public string AdminPassword => "Admin@12345";
     public const string TestPepper = "integration-test-otp-pepper-32-bytes-long";
 
     public async Task InitializeAsync()
     {
-        await _database.StartAsync();
+        if (_database is not null) await _database.StartAsync();
         _tempRoot = Path.Combine(Path.GetTempPath(), "uams-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(_tempRoot, "checkpoints"));
         Directory.CreateDirectory(Path.Combine(_tempRoot, "keys"));
         // WebApplicationBuilder reads configuration before WithWebHostBuilder callbacks run, so override via environment variables.
         var testConfig = new Dictionary<string, string?>
         {
-            ["ConnectionStrings__Uams"] = _database.GetConnectionString(),
+            ["ConnectionStrings__Uams"] = ConnectionString,
             ["Database__MigrateOnStartup"] = "true",
             ["Database__SeedOnStartup"] = "true",
             ["Seed__AdminUsername"] = AdminUsername,
             ["Seed__AdminPassword"] = AdminPassword,
             ["Security__OtpPepper"] = TestPepper,
+            ["Security__JwtSigningKey"] = "integration-test-jwt-signing-key-32-bytes-long",
             ["Audit__CheckpointDirectory"] = Path.Combine(_tempRoot, "checkpoints"),
             ["DataProtection__KeysPath"] = Path.Combine(_tempRoot, "keys"),
             ["BackgroundWorkers__Enabled"] = "false",
-            ["Dev__EnableSmsInbox"] = "true",
-            ["AllowedHosts"] = "*",
-            ["Oidc__Clients__0__ClientId"] = "uams-test-client",
-            ["Oidc__Clients__0__ClientSecret"] = "uams-test-secret",
-            ["Oidc__Clients__0__DisplayName"] = "UAMS test client",
-            ["Oidc__Clients__0__RedirectUris__0"] = "http://localhost/signin-oidc",
-            ["Oidc__ClientSubsystems__uams-test-client"] = "UAMS"
+            ["MessageBus__Enabled"] = "false",
+            ["AllowedHosts"] = "*"
         };
         foreach (var (key, value) in testConfig) Environment.SetEnvironmentVariable(key, value);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -66,7 +64,7 @@ public sealed class UamsApiFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Factory is not null) await Factory.DisposeAsync();
-        await _database.DisposeAsync();
+        if (_database is not null) await _database.DisposeAsync();
         try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, true); } catch { /* best effort */ }
     }
 
