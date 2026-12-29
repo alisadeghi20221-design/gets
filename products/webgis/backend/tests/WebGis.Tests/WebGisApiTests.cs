@@ -257,6 +257,47 @@ public sealed partial class WebGisApiTests(WebGisApiFixture fixture) : IClassFix
     }
 
     [Fact]
+    public async Task Profiles_CreateWithContentAndDefault_IsPrivatePerUser_AndKeepsPersonalSymbology()
+    {
+        var viewer = fixture.NewSession(TestUsers.Viewer);
+        var other = fixture.NewSession(TestUsers.Temp);
+        var mark = Guid.NewGuid().ToString("N");
+        var content = new
+        {
+            version = 1, center = new[] { 51.4, 35.7 }, zoom = 9, basemapId = (Guid?)null,
+            visibility = new Dictionary<string, bool>(),
+            style = new Dictionary<string, object> { ["layer-1"] = new { color = "#ff0000", radius = 9, markerShape = "star" } }
+        };
+
+        var created = await viewer.PostJsonAsync("/api/v1/profiles", new { name = $"نقشه شخصی {mark}", content, isDefault = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.True(created.Json.GetProperty("isDefault").GetBoolean());
+        var id = created.Json.GetProperty("id").GetGuid();
+        var savedStyle = created.Json.GetProperty("content").GetProperty("style").GetProperty("layer-1");
+        Assert.Equal("#ff0000", savedStyle.GetProperty("color").GetString());
+        Assert.Equal(9, savedStyle.GetProperty("radius").GetInt32());
+        Assert.Equal("star", savedStyle.GetProperty("markerShape").GetString());
+
+        // A newly saved default replaces the previous personal default of the same owner.
+        var second = await viewer.PostJsonAsync("/api/v1/profiles", new { name = $"نقشه شخصی دوم {mark}", content = new { version = 1, style = new Dictionary<string, object>() }, isDefault = true });
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var secondId = second.Json.GetProperty("id").GetGuid();
+        var ownItems = (await viewer.GetJsonAsync("/api/v1/profiles")).Json.GetProperty("items").EnumerateArray().ToList();
+        Assert.False(ownItems.First(p => p.GetProperty("id").GetGuid() == id).GetProperty("isDefault").GetBoolean());
+        Assert.True(ownItems.First(p => p.GetProperty("id").GetGuid() == secondId).GetProperty("isDefault").GetBoolean());
+        Assert.Equal(1, ownItems.Count(p => p.GetProperty("isOwner").GetBoolean() && !p.GetProperty("isSystem").GetBoolean() && p.GetProperty("isDefault").GetBoolean()));
+
+        // Another user only sees own maps + the system map and cannot read or edit this user's map.
+        var otherItems = (await other.GetJsonAsync("/api/v1/profiles")).Json.GetProperty("items").EnumerateArray().ToList();
+        Assert.DoesNotContain(otherItems, p => p.GetProperty("id").GetGuid() == id || p.GetProperty("id").GetGuid() == secondId);
+        Assert.All(otherItems, p => Assert.True(p.GetProperty("isSystem").GetBoolean() || p.GetProperty("isOwner").GetBoolean()));
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetJsonAsync($"/api/v1/profiles/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.PutJsonAsync($"/api/v1/profiles/{id}/content", new { content = new { hacked = true } })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await viewer.PostJsonAsync("/api/v1/profiles", new { name = $"بد {mark}", content = new { style = "not-an-object" } })).StatusCode);
+    }
+
+    [Fact]
     public async Task Reports_Dashboards_DisplayLink_NoStore_AndAdminCatalog()
     {
         var viewer = fixture.NewSession(TestUsers.Viewer);

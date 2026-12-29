@@ -11,15 +11,15 @@ public sealed class BasemapTileCache
     {
         public required string Key { get; init; }
         public required CachedBasemapTile Tile { get; init; }
-        public required DateTime ExpiresAtUtc { get; init; }
+        public required DateTime StoredAtUtc { get; init; }
         public required long Size { get; init; }
     }
 
     private readonly object _sync = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> _map = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _lru = new();
-    private readonly int _ttlSeconds;
-    private readonly long _maxBytes;
+    private int _ttlSeconds;
+    private long _maxBytes;
     private long _bytes;
 
     public BasemapTileCache(IOptions<BasemapOptions> options)
@@ -31,6 +31,18 @@ public sealed class BasemapTileCache
     public int Count { get { lock (_sync) return _map.Count; } }
     public long Bytes { get { lock (_sync) return _bytes; } }
 
+    /** Applies the admin-editable cache limits immediately; shrinking evicts LRU entries. */
+    public void Configure(int ttlSeconds, long maxBytes)
+    {
+        lock (_sync)
+        {
+            _ttlSeconds = ttlSeconds;
+            _maxBytes = maxBytes;
+            while (_lru.First is not null && (_ttlSeconds <= 0 || _maxBytes <= 0 || _bytes > _maxBytes))
+                RemoveNode(_lru.First);
+        }
+    }
+
     public static string BuildKey(Guid sourceId, long revision, string fingerprint, int level, long x, long y) =>
         $"{sourceId:N}:{BasemapDomain.FormatLong(revision)}:{fingerprint}:{level}:{BasemapDomain.FormatLong(x)}:{BasemapDomain.FormatLong(y)}";
 
@@ -40,7 +52,7 @@ public sealed class BasemapTileCache
         {
             tile = null!;
             if (_ttlSeconds <= 0 || _maxBytes <= 0 || !_map.TryGetValue(key, out var node)) return false;
-            if (node.Value.ExpiresAtUtc <= DateTime.UtcNow)
+            if (node.Value.StoredAtUtc.AddSeconds(_ttlSeconds) <= DateTime.UtcNow)
             {
                 RemoveNode(node);
                 return false;
@@ -63,7 +75,7 @@ public sealed class BasemapTileCache
             while (_bytes + size > _maxBytes && _lru.First is not null) RemoveNode(_lru.First);
             var node = new LinkedListNode<Entry>(new Entry
             {
-                Key = key, Tile = tile, ExpiresAtUtc = DateTime.UtcNow.AddSeconds(_ttlSeconds), Size = size
+                Key = key, Tile = tile, StoredAtUtc = DateTime.UtcNow, Size = size
             });
             _lru.AddLast(node);
             _map[key] = node;

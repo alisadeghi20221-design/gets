@@ -4,6 +4,8 @@ import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntApp, ConfigProvider } from 'antd';
 import faIR from 'antd/locale/fa_IR';
+import enUS from 'antd/locale/en_US';
+import { useTranslation } from 'react-i18next';
 import '@fontsource-variable/vazirmatn/index.css';
 import 'antd/dist/reset.css';
 import 'ol/ol.css';
@@ -11,6 +13,7 @@ import './i18n';
 import './styles.css';
 import App from './App';
 import { ensureCsrf } from './api';
+import { applyDocumentLanguage } from './i18n';
 
 // Issue the CSRF cookie up-front so the first mutation (even a logout) already has a token.
 void ensureCsrf();
@@ -25,28 +28,36 @@ const queryClient = new QueryClient({
   },
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
+function Root() {
+  const { i18n } = useTranslation();
+  const language = i18n.language === 'en' ? 'en' : 'fa';
+  React.useEffect(() => { applyDocumentLanguage(language); }, [language]);
+  return (
     <ConfigProvider
-      direction="rtl"
-      locale={faIR}
+      direction={language === 'en' ? 'ltr' : 'rtl'}
+      locale={language === 'en' ? enUS : faIR}
       theme={{
         token: {
-          colorPrimary: '#0b6272',
-          colorInfo: '#0b6272',
-          colorSuccess: '#2f8f5b',
-          colorWarning: '#c48a1c',
-          colorError: '#c0392b',
-          borderRadius: 10,
+          colorPrimary: '#0f766e',
+          colorInfo: '#0f766e',
+          colorSuccess: '#15803d',
+          colorWarning: '#b45309',
+          colorError: '#b91c1c',
+          borderRadius: 12,
           fontFamily: "'Vazirmatn Variable', Vazirmatn, Tahoma, sans-serif",
-          colorBgLayout: '#f2f6f7',
+          colorBgLayout: '#f4f6f5',
+          colorText: '#172321',
+          colorTextSecondary: '#5b6b68',
+          colorBorderSecondary: '#e4e9e7',
         },
         components: {
-          Button: { controlHeight: 38, fontWeight: 600 },
-          Card: { borderRadiusLG: 14 },
-          Layout: { headerBg: '#ffffff', siderBg: '#0c3b43' },
-          Menu: { darkItemBg: '#0c3b43', darkSubMenuItemBg: '#0c3b43', darkItemSelectedBg: '#127383' },
-          Table: { headerBg: '#f0f6f7', headerColor: '#16424b', cellPaddingBlock: 11 },
+          Button: { controlHeight: 36, fontWeight: 600, primaryShadow: 'none' },
+          Card: { borderRadiusLG: 18 },
+          Layout: { headerBg: '#ffffff', siderBg: '#0d2422' },
+          Menu: { darkItemBg: '#0d2422', darkSubMenuItemBg: '#0d2422', darkItemSelectedBg: '#115e59' },
+          Table: { headerBg: '#f3f7f6', headerColor: '#244a44', cellPaddingBlock: 9 },
+          Drawer: { paddingLG: 18 },
+          Modal: { borderRadiusLG: 16 },
         },
       }}
     >
@@ -58,5 +69,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         </QueryClientProvider>
       </AntApp>
     </ConfigProvider>
-  </React.StrictMode>,
-);
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<Root />);

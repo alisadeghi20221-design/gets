@@ -39,6 +39,9 @@ public sealed record BasemapTestResult(
 
 public sealed record BasemapPreviewResult(byte[] Bytes, string ContentType, string Receipt, DateTime ExpiresAtUtc);
 
+public sealed record BasemapCacheSettingsDto(
+    int TtlSeconds, long MaxBytes, long RowVersion, string ETag, DateTime? UpdatedAtUtc, Guid? UpdatedBy);
+
 public sealed class BasemapControlService(
     BasemapRegistry registry,
     BasemapSettingsBuilder builder,
@@ -55,7 +58,7 @@ public sealed class BasemapControlService(
     private Guid Actor => Context.User.UserId();
     private string CorrelationId => Activity.Current?.TraceId.ToString() ?? Context.TraceIdentifier;
 
-    public static long ParseIfMatch(HttpContext ctx)
+    public static long ParseIfMatch(HttpContext ctx, bool allowZero = false)
     {
         var raw = ctx.Request.Headers["If-Match"].ToString().Trim();
         if (string.IsNullOrEmpty(raw))
@@ -63,7 +66,7 @@ public sealed class BasemapControlService(
         var first = raw.Split(',')[0].Trim();
         if (first.StartsWith("W/", StringComparison.OrdinalIgnoreCase)) first = first[2..].Trim();
         if (first.Length >= 2 && first[0] == '"' && first[^1] == '"') first = first[1..^1];
-        if (!BasemapDomain.TryParseStrictLong(first, out var value) || value <= 0)
+        if (!BasemapDomain.TryParseStrictLong(first, out var value) || value < 0 || (!allowZero && value <= 0))
             throw new DomainException(412, "etag_invalid", "سربرگ If-Match معتبر نیست");
         return value;
     }
@@ -110,6 +113,59 @@ public sealed class BasemapControlService(
         };
         return Task.FromResult<object>(result);
     }
+
+    public async Task<BasemapCacheSettingsDto> GetCacheSettingsAsync(CancellationToken ct)
+    {
+        var setting = await db.BasemapSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (setting is null)
+        {
+            var defaults = registry.Options.Cache;
+            return new BasemapCacheSettingsDto(defaults.TtlSeconds, defaults.MaxBytes, 0, "\"0\"", null, null);
+        }
+        return ToCacheSettingsDto(setting);
+    }
+
+    public async Task<BasemapCacheSettingsDto> UpdateCacheSettingsAsync(
+        int? ttlSeconds, long? maxBytes, long expectedRowVersion, CancellationToken ct)
+    {
+        if (ttlSeconds is not { } ttl || maxBytes is not { } max || ttl is < 0 or > 86400 || max < 0)
+            throw DomainException.BadRequest("مدت کش باید بین ۰ تا ۸۶۴۰۰ ثانیه و سقف حجم کش نامنفی باشد", "basemap_cache_settings_invalid");
+        if (expectedRowVersion < 0)
+            throw new DomainException(412, "etag_invalid", "سربرگ If-Match معتبر نیست");
+        var actor = Actor;
+        var correlation = CorrelationId;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("LOCK TABLE basemap.basemap_setting IN SHARE ROW EXCLUSIVE MODE", ct);
+        var setting = await db.BasemapSettings.FirstOrDefaultAsync(ct);
+        var currentVersion = setting?.RowVersion ?? 0;
+        if (currentVersion != expectedRowVersion)
+            throw new DomainException(412, "etag_mismatch", "تنظیمات کش توسط مدیر دیگری تغییر کرده است؛ اطلاعات را تازه‌سازی کنید");
+        var now = DateTime.UtcNow;
+        if (setting is null)
+        {
+            setting = new BasemapSetting
+            {
+                Id = 1, TtlSeconds = ttl, MaxBytes = max, RowVersion = 1, UpdatedAtUtc = now, UpdatedBy = actor
+            };
+            db.BasemapSettings.Add(setting);
+        }
+        else
+        {
+            setting.TtlSeconds = ttl;
+            setting.MaxBytes = max;
+            setting.RowVersion++;
+            setting.UpdatedAtUtc = now;
+            setting.UpdatedBy = actor;
+        }
+        db.BasemapAudits.Add(Audit(actor, null, null, "cache_settings_update", "success", null,
+            $"ttlSeconds={ttl}, maxBytes={max}", correlation));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return ToCacheSettingsDto(setting);
+    }
+
+    private static BasemapCacheSettingsDto ToCacheSettingsDto(BasemapSetting setting) =>
+        new(setting.TtlSeconds, setting.MaxBytes, setting.RowVersion, $"\"{setting.RowVersion}\"", setting.UpdatedAtUtc, setting.UpdatedBy);
 
     public async Task<object> DiscoverAsync(string? connectionKey, CancellationToken ct)
     {

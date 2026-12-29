@@ -77,6 +77,13 @@ public sealed class BasemapTileGateway(
         var stopwatch = Stopwatch.StartNew();
         var cacheAllowed = liveRevision.AllowCache && policy.AllowSharedCache;
         var cacheKey = BasemapTileCache.BuildKey(sourceId, liveRevision.Revision, liveRevision.Fingerprint, (int)level, col, row);
+        if (cacheAllowed)
+        {
+            var storedSettings = await db.BasemapSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+            cache.Configure(
+                storedSettings?.TtlSeconds ?? registry.Options.Cache.TtlSeconds,
+                storedSettings?.MaxBytes ?? registry.Options.Cache.MaxBytes);
+        }
         if (cacheAllowed && cache.TryGet(cacheKey, out var cached))
         {
             metrics.RecordLookup(hit: true);

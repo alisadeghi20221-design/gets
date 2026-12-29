@@ -365,7 +365,9 @@ public sealed class TokenRefreshMiddleware(RequestDelegate next, ILogger<TokenRe
             {
                 if (string.IsNullOrWhiteSpace(set.RefreshToken))
                 {
-                    await FailAsync("session_revoked", "پایان نشست کاربری");
+                    // Direct UAMS integration sessions issue short-lived bearer tokens without a refresh token;
+                    // UAMS validates the token on every authorization call and returns 401 once it expires.
+                    await next(ctx);
                     return;
                 }
                 try

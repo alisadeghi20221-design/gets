@@ -328,6 +328,41 @@ namespace WebGis.Host.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("WebGis.Host.Data.BasemapSetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<long>("MaxBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("max_bytes");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
+
+                    b.Property<int>("TtlSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("ttl_seconds");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("basemap_setting", "basemap", t =>
+                        {
+                            t.HasCheckConstraint("ck_basemap_setting_singleton", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("WebGis.Host.Data.BasemapSource", b =>
                 {
                     b.Property<Guid>("Id")

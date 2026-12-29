@@ -1,31 +1,135 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
+const fa = {
+  brand: 'WebGIS',
+  appName: 'سامانه اطلاعات مکانی',
+  nav: { map: 'نقشه عملیاتی', help: 'راهنما و آموزش', reports: 'گزارش‌ها', dashboards: 'داشبوردها', profiles: 'پروفایل‌های نقشه', basemaps: 'مدیریت نقشه پایه' },
+  logout: 'خروج',
+  logoutSuccess: 'با موفقیت خارج شدید',
+  loginAgain: 'ورود مجدد',
+  loading: 'در حال بارگذاری…',
+  lastLogin: 'آخرین ورود',
+  never: 'ثبت نشده',
+  language: 'English',
+  languageLabel: 'تغییر زبان به انگلیسی',
+  orgFallback: 'سازمان',
+  sessionActive: 'نشست سازمانی فعال',
+  accessDenied: 'دسترسی لازم را ندارید',
+  accessDeniedSub: 'مجوز مشاهده این بخش برای حساب شما فعال نیست.',
+  goAllowed: 'رفتن به نقشه',
+  sessionError: 'اطلاعات نشست در دسترس نیست',
+  sessionErrorSub: 'ارتباط با سامانه برقرار نشد یا نشست پایان یافته است.',
+  sessionEnded: 'پایان نشست کاربری',
+  idle: { title: 'خروج خودکار به دلیل بی‌کاری', desc: 'به دلیل عدم فعالیت، نشست شما به زودی بسته می‌شود.', remain: 'ثانیه تا خروج', stay: 'ادامه کار', now: 'خروج' },
+  common: {
+    save: 'ذخیره', cancel: 'انصراف', close: 'بستن', delete: 'حذف', edit: 'ویرایش', copy: 'کپی', add: 'افزودن', search: 'جست‌وجو', clear: 'پاک کردن',
+    apply: 'اعمال', reset: 'بازنشانی', loading: 'در حال بارگذاری…', export: 'خروجی', print: 'چاپ', zoom: 'بزرگ‌نمایی', more: 'بیشتر', yes: 'بله', no: 'خیر', none: 'هیچ', all: 'همه',
+    layer: 'لایه', field: 'فیلد', operator: 'عملگر', value: 'مقدار', and: 'و (AND)', or: 'یا (OR)', name: 'نام', description: 'توضیحات', status: 'وضعیت', actions: 'عملیات', date: 'تاریخ', title: 'عنوان', type: 'نوع', area: 'امور', code: 'کد', confirmDelete: 'حذف شود؟', noData: 'موردی برای نمایش نیست', retry: 'تلاش دوباره', download: 'دریافت', choose: 'انتخاب کنید', color: 'رنگ', size: 'اندازه', opacity: 'شفافیت', on: 'روشن', off: 'خاموش', result: 'نتیجه',
+  },
+  login: {
+    title: 'ورود به WebGIS', welcome: 'نقشه، داده و عملیات میدانی در یک فضای کاری آرام.', heroText: 'نمایش لایه‌ها، جست‌وجوی تجهیزات، ورود مکانی و پایش شبکه انتقال برق — همه در یک کلاینت سبک و دوزبانه.',
+    ssoButton: 'ورود با حساب سازمانی UAMS', noPassword: 'اعتبارسنجی از طریق سامانه هویت سازمانی UAMS انجام می‌شود و WebGIS رمز شما را ذخیره نمی‌کند.', username: 'نام کاربری', password: 'رمز عبور', submit: 'ورود به WebGIS', busy: 'در حال ورود…', usernamePh: 'نام کاربری سازمانی', passwordPh: 'رمز عبور', captchaPlaceholder: 'کد امنیتی', captchaRefresh: 'تصویر دیگری نمایش بده', otpLabel: 'کد تأیید پیامکی', otpPlaceholder: 'کد شش‌رقمی', otpSubmit: 'تأیید و ورود', back: 'بازگشت و ویرایش نام کاربری', failed: 'ورود ناموفق بود',
+    stepCaptcha: 'کد امنیتی تصویری', stepOtp: 'کد یک‌بارمصرف پیامکی', stepNote: 'هر دو مرحله در همین صفحه و از طریق سرویس امن UAMS انجام می‌شوند.', lastLogin: 'آخرین ورود موفق شما', security: 'نشست‌ها با خروج خودکار پس از بی‌کاری محافظت می‌شوند.',
+    sessionEnded: 'نشست شما به پایان رسیده یا از سوی سامانه باطل شده است. دوباره وارد شوید.', logout: 'نشست شما بسته شد.', forbidden: 'حساب شما مجوز استفاده از WebGIS را ندارد.', metaError: 'اطلاعات سازمان در دسترس نیست؛ ورود همچنان ممکن است.',
+  },
+  help: {
+    title: 'راهنما و آموزش', subtitle: 'راهنمای PDF، دستورالعمل‌های توانیر و ویدیوهای آموزشی کوتاه در یک مکان.',
+    pdfTitle: 'راهنمای کاربری PDF', pdfDesc: 'آشنایی با نقشه، جست‌وجو، ورود مکانی و پایش در ۸ صفحه.', tavanirTitle: 'دستورالعمل‌های توانیر', tavanirDesc: 'ضوابط ورود اطلاعات، ایمنی و پایش شبکه انتقال.', openPdf: 'مشاهده PDF', downloadPdf: 'دریافت PDF',
+    videosTitle: 'ویدیوهای آموزشی', videosSubtitle: 'کلیپ‌های کوتاه برای شروع سریع.', play: 'پخش', duration: 'مدت', noPdf: 'فایل PDF در دسترس نیست', loadingPdf: 'در حال بارگذاری راهنما…',
+    tipsTitle: 'نکته‌های سریع', tip1: 'برای شناسایی تجهیز روی آن کلیک کنید؛ پاپ‌آپ مشخصات باز می‌شود.', tip2: 'جست‌وجو را در حالت فیلتر (پنهان‌سازی غیرمنطبق‌ها) یا کوئری (پین نتایج) اجرا کنید.', tip3: 'پروفایل نقشه، نماد، برچسب، تولتیپ، لایه‌ها، محدوده و نقشه پایه را با هم ذخیره می‌کند.',
+    video1: 'شروع کار با نقشه', video1Desc: 'ناوبری، نمای قبلی/بعدی، زوم مستطیلی و نمای کلی', video2: 'جست‌وجو و شناسایی تجهیز', video2Desc: 'فیلتر، کوئری، مقادیر یکتا و نمایش موردی یا خوشه‌ای', video3: 'ورود مکانی و ویرایش', video3Desc: 'ترسیم، اسنپ، آفست، واگرد/انجام دوباره و صف تغییرات', video4: 'پایش معایب و حوادث', video4Desc: 'فیلتر مکانی، نقشه حرارتی، فیلتر خوشه‌ای و خروجی موبایل',
+  },
+  reports: {
+    title: 'گزارش‌ها', subtitle: 'درخت گزارش‌های سما، گزارش‌های پایش و گزارش‌های ذخیره‌شده من.', treeTitle: 'درخت گزارش‌ها', filterPlaceholder: 'فیلتر گزارش‌ها…', myReports: 'گزارش‌های من', saveToMine: 'ذخیره در گزارش‌های من', saved: 'ذخیره شد', removed: 'حذف شد', remove: 'حذف از من', run: 'اجرای گزارش', print: 'چاپ مرورگر', categories: { network: 'گزارش‌های شبکه', monitoring: 'گزارش‌های پایش', official: 'گزارش‌های رسمی' },
+    overallFallback: 'خلاصه شبکه', layerFallback: 'توزیع لایه', defects: 'گزارش معایب', incidents: 'گزارش حوادث', visits: 'پیشرفت بازدید', noSaved: 'هنوز گزارشی ذخیره نکرده‌اید', noMatch: 'گزارشی با این فیلتر یافت نشد', desc: 'گزارش را از درخت انتخاب کنید، پارامترها را تنظیم و نتیجه را مشاهده یا چاپ کنید.',
+  },
+  dashboards: {
+    title: 'کاتالوگ داشبورد Metabase', subtitle: 'داشبوردهای تحلیلی را با فیلتر تاریخ شمسی پیش‌نمایش کنید.', preview: 'پیش‌نمایش', empty: 'داشبورد فعالی وجود ندارد', dateFrom: 'از تاریخ', dateTo: 'تا تاریخ', clearFilter: 'حذف فیلتر تاریخ', openNew: 'باز کردن در زبانه جدید', filterson: 'فیلتر تاریخ اعمال شد', noDate: 'بدون فیلتر تاریخ', loading: 'در حال ایجاد پیوند امن…', iframeTitle: 'پیش‌نمایش داشبورد',
+  },
+  map: {
+    title: 'نقشه عملیاتی', panelLayers: 'لایه‌ها', panelSearch: 'جست‌وجو', panelStyle: 'نماد و برچسب', panelThematic: 'نقشه موضوعی', panelProfiles: 'پروفایل نقشه', panelExternal: 'لایه‌های خارجی', panelCoords: 'مختصات', panelPrint: 'چاپ نقشه', panelEntry: 'ورود مکانی', panelMonitor: 'پایش عملیات',
+    nav: { zoomIn: 'بزرگ‌نمایی', zoomOut: 'کوچک‌نمایی', prevView: 'نمای قبلی', nextView: 'نمای بعدی', rectZoom: 'بزرگ‌نمایی مستطیلی', home: 'نمای کلی', overview: 'نمای کلی نقشه', clearTemp: 'حذف گرافیک‌های موقت', locate: 'مکان من', fullscreen: 'تمام‌صفحه' },
+    identifyHint: 'روی عارضه کلیک کنید', popup: { title: 'مشخصات تجهیز', zoom: 'زوم به عارضه', more: 'جزئیات بیشتر', geometry: 'هندسه' }, layers: { base: 'لایه‌های سازمانی', opacity: 'شفافیت', legend: 'راهنمای نماد', noLayers: 'لایه‌ای موجود نیست', toggle: 'نمایش/مخفی‌سازی', target: 'لایه مقصد', externalGroup: 'لایه‌های خارجی', applyLegend: 'راهنما' },
+    basemap: { title: 'نقشه پایه', public: 'نقشه‌های عمومی', org: 'نقشه‌های سازمانی و آفلاین', none: 'بدون نقشه پایه', remove: 'حذف نقشه آنلاین انتخاب‌شده', restore: 'بازگرداندن نقشه‌های حذف‌شده', removed: 'نقشه پایه از فهرست شما حذف شد', offline: 'آفلاین', online: 'آنلاین', orgHint: 'نقشه‌های سازمانی از دروازه امن WebGIS بارگذاری می‌شوند.' },
+    search: { title: 'جست‌وجو و فیلتر', quick: 'جست‌وجوی سریع در نوار پایین…', filterMode: 'حالت فیلتر', queryMode: 'حالت کوئری', addCondition: 'افزودن شرط', conditions: 'شرط‌ها', combinator: 'ترکیب شرط‌ها', queryLabel: 'عبارت کوئری (مانند WHERE)', fieldsHint: 'فیلدها', operatorsHint: 'عملگرها', runFilter: 'اعمال فیلتر', runQuery: 'اجرای کوئری', clear: 'پاک کردن جست‌وجو', uniqueValues: 'مقادیر یکتا', pickValue: 'برای درج مقدار کلیک کنید', results: 'نتایج جست‌وجو', resultCount: '{{count}} نتیجه', displayItems: 'موردی', displayClusters: 'خوشه‌ای', zoomTo: 'زوم', filterActive: 'فیلتر فعال است؛ فقط نتایج منطبق روی نقشه دیده می‌شوند.', queryActive: 'کوئری اجرا شد؛ نتایج پین شدند.', noResults: 'نتیجه‌ای یافت نشد', error: 'جست‌وجو انجام نشد', quickNoResult: 'موردی یافت نشد', quickHint: 'کد یا مشخصات را وارد کنید و Enter بزنید', layerAll: 'همه لایه‌ها', scope: 'محدوده لایه', fieldDefault: 'کد شناسایی' },
+    style: { title: 'نماد، برچسب و تولتیپ', layer: 'لایه', color: 'رنگ نماد', radius: 'اندازه نماد', strokeWidth: 'ضخامت خط', shape: 'شکل نماد', opacity: 'شفافیت لایه', labelField: 'فیلد برچسب', labelColor: 'رنگ برچسب', fontSize: 'اندازه فونت', labelScale: 'بازه نمایش برچسب (زوم)', fromZoom: 'از زوم', toZoom: 'تا زوم', tooltipFields: 'فیلدهای تولتیپ شناور', saveProfileHint: 'برای دائمی‌شدن، پروفایل نقشه را ذخیره کنید.', applyLayer: 'اعمال روی لایه', noLabel: 'بدون برچسب', noTooltip: 'بدون تولتیپ' },
+    thematic: { title: 'نقشه موضوعی', enable: 'فعال‌سازی نقشه موضوعی', scope: 'محدوده لایه', field1: 'فیلد اول', field2: 'فیلد دوم (اختیاری)', legend: 'راهنمای نقشه موضوعی', hint: 'رنگ عوارض بر اساس یک یا دو فیلد دسته‌بندی می‌شود.', required: 'فیلد اول را انتخاب کنید' },
+    measure: { title: 'اندازه‌گیری', location: 'مکان', distance: 'فاصله', area: 'مساحت', clear: 'پاک کردن اندازه‌گیری', result: 'نتیجه', clickHint: 'روی نقشه کلیک کنید', active: 'فعال' },
+    coords: { title: 'مختصات زنده و تبدیل', live: 'مختصات نشانگر', copy: 'کپی', systems: 'جدول سیستم‌های مختصات', convert: 'تبدیل مختصات', from: 'از سامانه', to: 'به سامانه', inputX: 'مقدار X / طول', inputY: 'مقدار Y / عرض', output: 'نتیجه تبدیل', sampleTable: 'جدول نمونه سیستم‌های مختصات', exportExcel: 'خروجی Excel', invalid: 'مختصات واردشده معتبر نیست', copied: 'کپی شد', wgs84: 'WGS 84 (درجه)', webmercator: 'Web Mercator (متر)', utm39n: 'UTM منطقه 39N (متر)' },
+    print: { title: 'چاپ نقشه', layout: 'چیدمان', landscape: 'A4 افقی', portrait: 'A4 عمودی', mapTitle: 'عنوان نقشه', subtitle: 'زیرعنوان', includeLegend: 'راهنمای لایه‌ها', includeLabels: 'برچسب‌ها', includeBasemap: 'نقشه پایه', createPrint: 'تهیه پیش‌نمایش چاپ', printNow: 'چاپ / ذخیره PDF', downloadPdf: 'دریافت PDF نقشه', preview: 'پیش‌نمایش برگه چاپ', waiting: 'ابتدا پیش‌نمایش چاپ را تهیه کنید', note: 'ویجت چاپ داخلی با چیدمان، عنوان، راهنما، مقیاس و جهت شمال؛ خروجی از پنجره چاپ مرورگر به PDF تبدیل می‌شود.', basemapOmitted: 'نقشه پایه قابل چاپ نبود و از برگه حذف شد.', north: 'شمال', scale: 'مقیاس', printPrepared: 'پیش‌نمایش چاپ آماده شد' },
+    profiles: { title: 'پروفایل‌های نقشه', current: 'پروفایل جاری', own: 'پروفایل‌های من', system: 'پروفایل سیستمی', load: 'بارگذاری', copy: 'کپی', delete: 'حذف', setDefault: 'پیش‌فرض من', saveCurrent: 'ذخیره نمای فعلی', saveAs: 'ذخیره با نام…', name: 'نام پروفایل', saved: 'پروفایل ذخیره شد', loaded: 'پروفایل بارگذاری شد', copied: 'پروفایل کپی شد', deleted: 'پروفایل حذف شد', defaultSet: 'پروفایل پیش‌فرض شد', noProfiles: 'هنوز پروفایل شخصی ندارید', loginRequired: 'دسترسی مدیریت پروفایل ندارید', savedIncludes: 'نماد، برچسب، تولتیپ، لایه‌ها، محدوده و نقشه پایه ذخیره می‌شوند.' },
+    external: { title: 'گرافیک خارجی', desc: 'ZIP (Shapefile یا File Geodatabase)، مجموعه Shapefile یا پوشه File Geodatabase را بارگذاری کنید.', uploadZip: 'بارگذاری ZIP / Shapefile', uploadGdb: 'بارگذاری پوشه File Geodatabase', noLayers: 'لایه خارجی بارگذاری نشده است', visibility: 'نمایش', color: 'رنگ لایه', zoom: 'زوم به لایه', remove: 'حذف از فهرست', popup: 'نمایش پاپ‌آپ', uploading: 'در حال پردازش فایل…', uploadSuccess: 'لایه خارجی «{{title}}» با {{count}} عارضه اضافه شد', uploadFailed: 'بارگذاری لایه خارجی ناموفق بود', pkgHint: 'فایل‌های Shapefile را کنار هم انتخاب کنید (.shp, .shx, .dbf, .prj).', added: 'افزوده‌شده در', fields: 'فیلدها', colorHint: 'رنگ نمایش محلی لایه' },
+    entry: { title: 'داک ورود مکانی', select: 'انتخاب', point: 'نقطه', line: 'خط', polygon: 'چندضلعی', rectangle: 'مستطیل', circle: 'دایره', pointOnLine: 'نقطه روی خط', ortho: 'ترسیم افقی/عمودی', orthoFree: 'آزاد', horizontal: 'افقی', vertical: 'عمودی', snap: 'اسنپ به هندسه‌ها', radius: 'شعاع دایره (متر)', vertexEdit: 'ویرایش رأس', move: 'جابه‌جایی', rotate: 'چرخش', angle: 'زاویه (درجه)', symbolAngle: 'زاویه ثابت نماد', align: 'هم‌راستا با عارضه', offsetMeters: 'آفست (متر)', offsetLeft: 'چپ', offsetRight: 'راست', offsetBoth: 'دو طرف', merge: 'ادغام چندضلعی‌ها', copySelected: 'کپی انتخاب‌شده‌ها', moveSelected: 'جابه‌جایی انتخاب‌شده‌ها', pattern: 'الگوی مکانی', rows: 'سطر', cols: 'ستون', spacingX: 'فاصله افقی (متر)', spacingY: 'فاصله عمودی (متر)', applyPattern: 'ساخت الگو', applyMove: 'اعمال جابه‌جایی', undo: 'واگرد', redo: 'انجام دوباره', clearQueue: 'پاک کردن صف', queue: 'صف تغییرات', selectedCount: '{{count}} مورد انتخاب', new: 'جدید', edited: 'ویرایش‌شده', merged: 'ادغام‌شده', emptyQueue: 'هنوز عارضه‌ای ترسیم نشده است', scaleLock: 'قفل مقیاس ویرایش', minZoom: 'حداقل زوم', maxZoom: 'حداکثر زوم', locked: 'زوم فعلی خارج از بازه مجاز ویرایش است ({{min}} تا {{max}}).', hint: 'ابزار ترسیم را انتخاب کنید؛ سپس با کلیدهای ویرایش صف، هندسه‌ها را جابه‌جا، کپی یا ادغام کنید.', noSelection: 'ابتدا یک یا چند مورد را در صف انتخاب کنید', needPolygons: 'برای ادغام حداقل دو چندضلعی انتخاب کنید', needLine: 'برای آفست یک خط انتخاب کنید', needPoint: 'برای تعیین زاویه نماد یک نقطه انتخاب کنید', mergedMsg: 'چندضلعی‌ها ادغام شدند', offsetDone: 'خطوط آفست ساخته شد', rotated: 'چرخش اعمال شد', modeHint: 'روی نقشه برای ترسیم کلیک کنید', selectMode: 'انتخاب / ویرایش', angleAligned: 'زاویه نماد هم‌راستا شد', clearConfirm: 'همه موارد صف ورود مکانی پاک شود؟', exported: 'خروجی صف تهیه شد' },
+    monitor: { title: 'پایش عملیات', defects: 'معایب', incidents: 'حوادث', visitBases: 'پایه‌های بازدید', visitPolygon: 'محدوده بازدید', gps: 'مسیر GPS', list: 'لیستی', cluster: 'خوشه‌ای', heat: 'حرارتی', items: 'موردی', drawVisit: 'ترسیم محدوده بازدید', clearVisit: 'پاک کردن محدوده', spatialFilter: 'فیلتر مکانی معایب با محدوده', drawGps: 'ترسیم مسیر GPS', gpsTrack: 'ردیابی GPS', clearGps: 'پاک کردن مسیر', printIncident: 'چاپ گزارش حادثه', mobileExport: 'خروجی موبایل (KMZ)', mobileDesc: 'اطلاعات نقشه، لایه‌های فعال، صف ورود و داده پایش در یک KMZ', defectDetails: 'جزئیات عیب', incidentDetails: 'گزارش حادثه', baseDetails: 'پایه بازدید', progress: 'پیشرفت', visits: 'بازدید', severity: 'شدت', reported: 'تاریخ گزارش', description: 'شرح', actions: 'اقدامات', coords: 'مختصات', close: 'بستن', zoom: 'زوم', gpsUnsupported: 'مرورگر از موقعیت مکانی پشتیبانی نمی‌کند؛ از ترسیم مسیر استفاده کنید.', gpsDenied: 'دسترسی موقعیت مکانی داده نشد؛ می‌توانید مسیر را دستی ترسیم کنید.', gpsStarted: 'ردیابی GPS آغاز شد؛ مسیر روی نقشه رسم می‌شود.', gpsStopped: 'ردیابی GPS متوقف شد.', noDefects: 'عیبی در محدوده انتخاب‌شده نیست', heatHint: 'نقشه حرارتی شدت معایب را نشان می‌دهد', drawHint: 'روی نقشه محدوده را رسم کنید', visitDrawn: 'محدوده بازدید ترسیم شد', gpsDrawn: 'مسیر GPS ذخیره شد', critical: 'بحرانی', major: 'مهم', minor: 'جزئی', open: 'باز', in_progress: 'در حال اقدام', resolved: 'رفع‌شده', investigating: 'در حال بررسی', closed: 'بسته', team: 'تیم', planned: 'برنامه‌ای', completed: 'انجام‌شده', yes: 'بله', no: 'خیر', exported: 'فایل موبایل تهیه شد', drawGpsManual: 'ترسیم مسیر GPS' },
+    savedLocal: 'آخرین محدوده نقشه به‌صورت محلی ذخیره می‌شود.', loadError: 'دریافت داده نقشه ناموفق بود', noFeatures: 'عارضه‌ای برای نمایش وجود ندارد',
+  },
+};
+
+const en = {
+  brand: 'WebGIS', appName: 'Geospatial Operations', nav: { map: 'Operations map', help: 'Help & training', reports: 'Reports', dashboards: 'Dashboards', profiles: 'Map profiles', basemaps: 'Basemap administration' },
+  logout: 'Sign out', logoutSuccess: 'You have signed out.', loginAgain: 'Sign in again', loading: 'Loading…', lastLogin: 'Last sign-in', never: 'Not recorded', language: 'فارسی', languageLabel: 'Switch language to Persian',
+  orgFallback: 'Organization', sessionActive: 'Organization session active', accessDenied: 'Access denied', accessDeniedSub: 'Your account does not have permission to view this section.', goAllowed: 'Go to map',
+  sessionError: 'Session information unavailable', sessionErrorSub: 'The service could not be reached or your session has ended.', sessionEnded: 'Session ended',
+  idle: { title: 'Automatic sign-out for inactivity', desc: 'Your session will close soon because there has been no activity.', remain: 'seconds until sign-out', stay: 'Keep me signed in', now: 'Sign out now' },
+  common: {
+    save: 'Save', cancel: 'Cancel', close: 'Close', delete: 'Delete', edit: 'Edit', copy: 'Copy', add: 'Add', search: 'Search', clear: 'Clear', apply: 'Apply', reset: 'Reset', loading: 'Loading…', export: 'Export', print: 'Print', zoom: 'Zoom', more: 'More', yes: 'Yes', no: 'No', none: 'None', all: 'All',
+    layer: 'Layer', field: 'Field', operator: 'Operator', value: 'Value', and: 'AND', or: 'OR', name: 'Name', description: 'Description', status: 'Status', actions: 'Actions', date: 'Date', title: 'Title', type: 'Type', area: 'Area', code: 'Code', confirmDelete: 'Delete?', noData: 'Nothing to display', retry: 'Retry', download: 'Download', choose: 'Choose', color: 'Color', size: 'Size', opacity: 'Opacity', on: 'On', off: 'Off', result: 'Result',
+  },
+  login: {
+    title: 'Sign in to WebGIS', welcome: 'Maps, data and field operations in one calm workspace.', heroText: 'Inspect layers, search assets, enter spatial changes and monitor the transmission network — in one lightweight bilingual client.',
+    ssoButton: 'Sign in with UAMS', noPassword: 'Credentials are verified by the UAMS identity service; WebGIS never stores your password.', username: 'Username', password: 'Password', submit: 'Sign in to WebGIS', busy: 'Signing in…', usernamePh: 'Organization username', passwordPh: 'Password', captchaPlaceholder: 'Security code', captchaRefresh: 'Show another image', otpLabel: 'SMS verification code', otpPlaceholder: '6-digit code', otpSubmit: 'Verify & sign in', back: 'Back to username', failed: 'Sign-in failed',
+    stepCaptcha: 'Image security code', stepOtp: 'One-time SMS code', stepNote: 'Both steps happen here through the secure UAMS service.', lastLogin: 'Your last successful sign-in', security: 'Sessions are protected by automatic sign-out after inactivity.',
+    sessionEnded: 'Your session ended or was revoked. Please sign in again.', logout: 'Your session was closed.', forbidden: 'Your account is not allowed to use WebGIS.', metaError: 'Organization information is unavailable; sign-in is still possible.',
+  },
+  help: {
+    title: 'Help & training', subtitle: 'PDF guides, Tavanir instructions and short training videos in one place.',
+    pdfTitle: 'User guide (PDF)', pdfDesc: 'Map, search, spatial entry and monitoring in 8 pages.', tavanirTitle: 'Tavanir instructions', tavanirDesc: 'Data-entry, safety and transmission-network monitoring rules.', openPdf: 'Open PDF', downloadPdf: 'Download PDF',
+    videosTitle: 'Training videos', videosSubtitle: 'Short clips for a quick start.', play: 'Play', duration: 'Duration', noPdf: 'PDF is not available', loadingPdf: 'Loading document…',
+    tipsTitle: 'Quick tips', tip1: 'Click any asset to identify it and open its property popup.', tip2: 'Run search in Filter mode (hide non-matches) or Query mode (pin results).', tip3: 'A map profile saves symbols, labels, tooltips, layers, extent and basemap together.',
+    video1: 'Getting started with the map', video1Desc: 'Navigation, previous/next view, box zoom and overview map', video2: 'Search and identify assets', video2Desc: 'Filter, query, unique values and item/cluster results', video3: 'Spatial entry and editing', video3Desc: 'Draw, snap, offset, undo/redo and the change queue', video4: 'Defect and incident monitoring', video4Desc: 'Spatial filter, heatmap, clusters and mobile export',
+  },
+  reports: {
+    title: 'Reports', subtitle: 'SAMA report tree, monitoring reports and your saved reports.', treeTitle: 'Report tree', filterPlaceholder: 'Filter reports…', myReports: 'My reports', saveToMine: 'Save to My reports', saved: 'Saved', removed: 'Removed', remove: 'Remove', run: 'Run report', print: 'Browser print', categories: { network: 'Network reports', monitoring: 'Monitoring reports', official: 'Official reports' },
+    overallFallback: 'Network summary', layerFallback: 'Layer distribution', defects: 'Defect report', incidents: 'Incident report', visits: 'Visit progress', noSaved: 'No saved reports yet', noMatch: 'No report matches this filter', desc: 'Choose a report from the tree, set parameters and view or print the result.',
+  },
+  dashboards: {
+    title: 'Metabase dashboard catalog', subtitle: 'Preview analytical dashboards with a Jalali date filter.', preview: 'Preview', empty: 'No active dashboards', dateFrom: 'From', dateTo: 'To', clearFilter: 'Clear date filter', openNew: 'Open in new tab', filterson: 'Date filter applied', noDate: 'No date filter', loading: 'Creating secure link…', iframeTitle: 'Dashboard preview',
+  },
+  map: {
+    title: 'Operations map', panelLayers: 'Layers', panelSearch: 'Search', panelStyle: 'Symbols & labels', panelThematic: 'Thematic map', panelProfiles: 'Map profiles', panelExternal: 'External layers', panelCoords: 'Coordinates', panelPrint: 'Map print', panelEntry: 'Spatial entry', panelMonitor: 'Operations monitoring',
+    nav: { zoomIn: 'Zoom in', zoomOut: 'Zoom out', prevView: 'Previous view', nextView: 'Next view', rectZoom: 'Zoom to rectangle', home: 'Overview', overview: 'Overview map', clearTemp: 'Clear temporary graphics', locate: 'My location', fullscreen: 'Fullscreen' },
+    identifyHint: 'Click a feature', popup: { title: 'Feature details', zoom: 'Zoom to feature', more: 'More details', geometry: 'Geometry' }, layers: { base: 'Organization layers', opacity: 'Opacity', legend: 'Symbol legend', noLayers: 'No layers available', toggle: 'Show/hide', target: 'Target layer', externalGroup: 'External layers', applyLegend: 'Legend' },
+    basemap: { title: 'Basemap', public: 'Public basemaps', org: 'Organization & offline basemaps', none: 'No basemap', remove: 'Remove selected online basemap', restore: 'Restore removed basemaps', removed: 'Basemap removed from your list', offline: 'Offline', online: 'Online', orgHint: 'Organization basemaps are loaded through the secure WebGIS tile gateway.' },
+    search: { title: 'Search & filter', quick: 'Quick search in the bottom bar…', filterMode: 'Filter mode', queryMode: 'Query mode', addCondition: 'Add condition', conditions: 'Conditions', combinator: 'Combine with', queryLabel: 'Query expression (WHERE-like)', fieldsHint: 'Fields', operatorsHint: 'Operators', runFilter: 'Apply filter', runQuery: 'Run query', clear: 'Clear search', uniqueValues: 'Unique values', pickValue: 'Click a value to insert it', results: 'Search results', resultCount: '{{count}} results', displayItems: 'Items', displayClusters: 'Clusters', zoomTo: 'Zoom', filterActive: 'Filter active: only matching features are shown on the map.', queryActive: 'Query complete: results are pinned on the map.', noResults: 'No results found', error: 'Search failed', quickNoResult: 'No matching feature', quickHint: 'Type a code or attribute and press Enter', layerAll: 'All layers', scope: 'Layer scope', fieldDefault: 'Business code' },
+    style: { title: 'Symbol, label & tooltip', layer: 'Layer', color: 'Symbol color', radius: 'Symbol size', strokeWidth: 'Stroke width', shape: 'Marker shape', opacity: 'Layer opacity', labelField: 'Label field', labelColor: 'Label color', fontSize: 'Font size', labelScale: 'Label visibility (zoom)', fromZoom: 'From zoom', toZoom: 'To zoom', tooltipFields: 'Floating tooltip fields', saveProfileHint: 'Save a map profile to keep these settings.', applyLayer: 'Apply to layer', noLabel: 'No label', noTooltip: 'No tooltip' },
+    thematic: { title: 'Thematic map', enable: 'Enable thematic map', scope: 'Layer scope', field1: 'First field', field2: 'Second field (optional)', legend: 'Thematic legend', hint: 'Feature colors are classified by one or two fields.', required: 'Choose the first field' },
+    measure: { title: 'Measure', location: 'Location', distance: 'Distance', area: 'Area', clear: 'Clear measurement', result: 'Result', clickHint: 'Click on the map', active: 'Active' },
+    coords: { title: 'Live coordinates & conversion', live: 'Pointer coordinates', copy: 'Copy', systems: 'Coordinate systems table', convert: 'Coordinate conversion', from: 'From system', to: 'To system', inputX: 'X / longitude', inputY: 'Y / latitude', output: 'Converted result', sampleTable: 'Sample coordinate systems table', exportExcel: 'Export Excel', invalid: 'Invalid coordinates', copied: 'Copied', wgs84: 'WGS 84 (degrees)', webmercator: 'Web Mercator (metres)', utm39n: 'UTM zone 39N (metres)' },
+    print: { title: 'Map print', layout: 'Layout', landscape: 'A4 landscape', portrait: 'A4 portrait', mapTitle: 'Map title', subtitle: 'Subtitle', includeLegend: 'Layer legend', includeLabels: 'Labels', includeBasemap: 'Basemap', createPrint: 'Prepare print preview', printNow: 'Print / Save as PDF', downloadPdf: 'Download map PDF', preview: 'Print sheet preview', waiting: 'Prepare a print preview first', note: 'Built-in print composer with layout, title, legend, scale bar and north arrow; save to PDF from the browser print dialog.', basemapOmitted: 'The basemap could not be printed and was left out.', north: 'N', scale: 'Scale', printPrepared: 'Print preview ready' },
+    profiles: { title: 'Map profiles', current: 'Current profile', own: 'My profiles', system: 'System profile', load: 'Load', copy: 'Copy', delete: 'Delete', setDefault: 'Make default', saveCurrent: 'Save current view', saveAs: 'Save as…', name: 'Profile name', saved: 'Profile saved', loaded: 'Profile loaded', copied: 'Profile copied', deleted: 'Profile deleted', defaultSet: 'Default profile updated', noProfiles: 'No personal profiles yet', loginRequired: 'You do not have profile permission', savedIncludes: 'Symbols, labels, tooltips, layers, extent and basemap are saved.' },
+    external: { title: 'External graphics', desc: 'Upload ZIP (Shapefile or File Geodatabase), a set of Shapefile files or a File Geodatabase folder.', uploadZip: 'Upload ZIP / Shapefile', uploadGdb: 'Upload File Geodatabase folder', noLayers: 'No external layer loaded', visibility: 'Show', color: 'Layer color', zoom: 'Zoom to layer', remove: 'Remove from list', popup: 'Show popup', uploading: 'Processing file…', uploadSuccess: 'External layer “{{title}}” with {{count}} features was added', uploadFailed: 'External layer upload failed', pkgHint: 'Select Shapefile sidecar files together (.shp, .shx, .dbf, .prj).', added: 'Added', fields: 'Fields', colorHint: 'Local display color' },
+    entry: { title: 'Spatial entry dock', select: 'Select', point: 'Point', line: 'Line', polygon: 'Polygon', rectangle: 'Rectangle', circle: 'Circle', pointOnLine: 'Point on line', ortho: 'Horizontal/vertical drawing', orthoFree: 'Free', horizontal: 'Horizontal', vertical: 'Vertical', snap: 'Snap to geometries', radius: 'Circle radius (m)', vertexEdit: 'Edit vertices', move: 'Move', rotate: 'Rotate', angle: 'Angle (degrees)', symbolAngle: 'Fixed symbol angle', align: 'Align with feature', offsetMeters: 'Offset (m)', offsetLeft: 'Left', offsetRight: 'Right', offsetBoth: 'Both sides', merge: 'Merge polygons', copySelected: 'Copy selected', moveSelected: 'Move selected', pattern: 'Spatial pattern', rows: 'Rows', cols: 'Columns', spacingX: 'Horizontal spacing (m)', spacingY: 'Vertical spacing (m)', applyPattern: 'Build pattern', applyMove: 'Apply move', undo: 'Undo', redo: 'Redo', clearQueue: 'Clear queue', queue: 'Change queue', selectedCount: '{{count}} selected', new: 'New', edited: 'Edited', merged: 'Merged', emptyQueue: 'No feature drawn yet', scaleLock: 'Lock editing scale', minZoom: 'Min zoom', maxZoom: 'Max zoom', locked: 'Current zoom is outside the allowed editing range ({{min}}–{{max}}).', hint: 'Choose a drawing tool, then use queue editing actions to move, copy or merge geometries.', noSelection: 'Select one or more queue items first', needPolygons: 'Select at least two polygons to merge', needLine: 'Select a line to offset', needPoint: 'Select a point to set its symbol angle', mergedMsg: 'Polygons merged', offsetDone: 'Offset lines created', rotated: 'Rotation applied', modeHint: 'Click the map to draw', selectMode: 'Select / edit', angleAligned: 'Symbol angle aligned', clearConfirm: 'Clear all spatial entry items?', exported: 'Queue exported' },
+    monitor: { title: 'Operations monitoring', defects: 'Defects', incidents: 'Incidents', visitBases: 'Visit bases', visitPolygon: 'Visit area', gps: 'GPS route', list: 'List', cluster: 'Clusters', heat: 'Heatmap', items: 'Items', drawVisit: 'Draw visit area', clearVisit: 'Clear area', spatialFilter: 'Spatially filter defects by area', drawGps: 'Draw GPS route', gpsTrack: 'Track GPS', clearGps: 'Clear route', printIncident: 'Print incident report', mobileExport: 'Mobile export (KMZ)', mobileDesc: 'Map info, visible layers, entry queue and monitoring data in one KMZ', defectDetails: 'Defect details', incidentDetails: 'Incident report', baseDetails: 'Visit base', progress: 'Progress', visits: 'Visits', severity: 'Severity', reported: 'Reported', description: 'Description', actions: 'Actions', coords: 'Coordinates', close: 'Close', zoom: 'Zoom', gpsUnsupported: 'Geolocation is not supported; draw the route manually.', gpsDenied: 'Location permission denied; you can draw the route manually.', gpsStarted: 'GPS tracking started; the route is drawn on the map.', gpsStopped: 'GPS tracking stopped.', noDefects: 'No defects inside the selected area', heatHint: 'Heatmap shows defect severity', drawHint: 'Draw the area on the map', visitDrawn: 'Visit area drawn', gpsDrawn: 'GPS route saved', critical: 'Critical', major: 'Major', minor: 'Minor', open: 'Open', in_progress: 'In progress', resolved: 'Resolved', investigating: 'Investigating', closed: 'Closed', team: 'Team', planned: 'planned', completed: 'completed', yes: 'Yes', no: 'No', exported: 'Mobile file ready', drawGpsManual: 'Draw GPS route' },
+    savedLocal: 'The last map extent is saved locally.', loadError: 'Could not load map data', noFeatures: 'No features to display',
+  },
+};
+
+const stored = (() => { try { return localStorage.getItem('webgis.lang'); } catch { return null; } })();
+const initialLanguage = stored === 'en' ? 'en' : 'fa';
+
 i18n.use(initReactI18next).init({
-  lng: 'fa',
+  lng: initialLanguage,
   fallbackLng: 'fa',
   interpolation: { escapeValue: false },
-  resources: {
-    fa: {
-      translation: {
-        brand: 'WebGIS',
-        appName: 'سامانه اطلاعات مکانی',
-        nav: {
-          map: 'نقشه',
-          profiles: 'پروفایل‌های نقشه',
-          reports: 'گزارش‌ها',
-          dashboards: 'داشبوردها',
-          devices: 'دستگاه‌های سیار',
-        },
-        logout: 'خروج',
-        loading: 'در حال بارگذاری…',
-        login: {
-          button: 'ورود با حساب سازمانی UAMS',
-          noPassword: 'ورود فقط از طریق سامانه مدیریت هویت سازمانی UAMS انجام می‌شود؛ WebGIS رمز عبور شما را دریافت یا ذخیره نمی‌کند.',
-        },
-      },
-    },
-  },
+  resources: { fa: { translation: fa }, en: { translation: en } },
 });
+
+export function applyDocumentLanguage(language: string): void {
+  const lang = language === 'en' ? 'en' : 'fa';
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl';
+  try { localStorage.setItem('webgis.lang', lang); } catch { /* storage unavailable */ }
+}
 
 export default i18n;

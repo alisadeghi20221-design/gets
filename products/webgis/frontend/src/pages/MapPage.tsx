@@ -1,3024 +1,1723 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Popover, Radio, Result,
-  Segmented, Select, Space, Spin, Switch, Table, Tag, Tooltip, message,
+  Alert, App as AntApp, Button, Checkbox, Drawer, Empty, Input, InputNumber, Modal, Result, Segmented, Select, Slider, Space, Spin, Table, Tag, Tooltip,
 } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
 import {
-  AimOutlined, BgColorsOutlined, CheckCircleOutlined, CloseOutlined, CloudDownloadOutlined, CloudUploadOutlined, DeleteOutlined, EditOutlined,
-  ColumnWidthOutlined, DownOutlined, FolderOpenOutlined, FolderOutlined, FormOutlined, GlobalOutlined, HomeOutlined,
-  InfoCircleOutlined, InsertRowBelowOutlined, LeftOutlined, MinusOutlined, MenuFoldOutlined, MenuUnfoldOutlined, NodeIndexOutlined,
-  PartitionOutlined, PlusOutlined, PrinterOutlined, ProfileOutlined, PushpinOutlined, ReloadOutlined,
-  SaveOutlined, StopOutlined, SyncOutlined, TableOutlined, ZoomInOutlined, ZoomOutOutlined,
+  AimOutlined, AppstoreOutlined, BgColorsOutlined, BorderOutlined, ClearOutlined, CloseOutlined, CloudUploadOutlined,
+  ColumnWidthOutlined, CompassOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EnvironmentOutlined, FilePdfOutlined,
+  FileTextOutlined, FolderOpenOutlined, GlobalOutlined, HomeOutlined, InfoCircleOutlined, LeftOutlined, MinusOutlined, NodeIndexOutlined,
+  PlusOutlined, PrinterOutlined, PushpinOutlined, RedoOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined,
+  SendOutlined, TableOutlined, ThunderboltOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { z } from 'zod';
+import { useTranslation } from 'react-i18next';
 import OlMap from 'ol/Map';
 import View from 'ol/View';
 import LayerGroup from 'ol/layer/Group';
 import VectorLayer from 'ol/layer/Vector';
+import HeatmapLayer from 'ol/layer/Heatmap';
+import TileLayer from 'ol/layer/Tile';
 import VectorSource from 'ol/source/Vector';
+import XYZ from 'ol/source/XYZ';
+import Cluster from 'ol/source/Cluster';
 import GeoJSON from 'ol/format/GeoJSON';
-import Draw from 'ol/interaction/Draw';
+import Draw, { createBox } from 'ol/interaction/Draw';
 import Modify from 'ol/interaction/Modify';
 import Snap from 'ol/interaction/Snap';
+import Translate from 'ol/interaction/Translate';
+import DragZoom from 'ol/interaction/DragZoom';
 import DoubleClickZoom from 'ol/interaction/DoubleClickZoom';
 import Collection from 'ol/Collection';
 import Feature from 'ol/Feature';
 import type { FeatureLike } from 'ol/Feature';
 import type { Geometry } from 'ol/geom';
+import Point from 'ol/geom/Point';
+import LineString from 'ol/geom/LineString';
+import { fromCircle } from 'ol/geom/Polygon';
+import Circle from 'ol/geom/Circle';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
 import { getArea, getLength } from 'ol/sphere';
 import { extend as extendExtent } from 'ol/extent';
-import { defaults as defaultControls, ScaleLine } from 'ol/control';
+import { defaults as defaultControls, OverviewMap, ScaleLine } from 'ol/control';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
-import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style } from 'ol/style';
-import Icon from 'ol/style/Icon';
-import { api, ApiError, buildQuery, downloadApiFile } from '../api';
-import type {
-  AreaInfo, BasemapCatalogItem, BasemapCatalogResponse, BasemapPrintPlan, Branch, Catalog, Conflict, EntitySchema, EntityType, FeatureCollection, FeatureTemplate, GeoFeature, GeoGeometry,
-  GeometryKind, LayerDef, LayerGroupDef, LayerStyle, MapProfile, MapProfileContent, Me, ReconcileResult, SchemaField,
-} from '../types';
+import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
+import { api, buildQuery, uploadApi } from '../api';
+import type { BasemapCatalogResponse, Catalog, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
 import { PERM } from '../types';
-import { apiErrorMessage, faNum, formatJalali, gregorianDateToJalali, parseProfileContent, showApiError } from '../utils';
+import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } from '../utils';
+import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
+import { createBasemapTileLayer, type BasemapTileHandle } from '../components/basemapTiles';
+import { SEARCH_OPERATOR_LABELS, getSearchFields, operatorsForField, runAdvancedSearch, runSimpleSearch, type SearchFieldMeta, type SearchOperator } from '../searchLogic';
+import { buildMapPdf, jpegBytesFromDataUrl, pdfFilename } from '../pdfExport';
 import {
-  BASEMAP_TILE_ERROR_MESSAGE, basemapZoomRange, buildProfileContent, isResolutionOutsideBasemap,
-  isViewOutsideBasemap, resolveProfileBasemap, resolveStartupProfile,
-} from '../basemapLogic';
-import { createBasemapTileLayer } from '../components/basemapTiles';
-import type { BasemapTileHandle } from '../components/basemapTiles';
-import BasemapSelector from '../components/BasemapSelector';
-import {
-  EXPORT_FORMATS, EXPORT_FORMAT_SHORT_LABELS, exportFilename, exportRequestBody, previewTotal, type ExportFormat, type PolygonExportPreview,
-} from '../exportLogic';
+  DEFAULT_BASEMAP_KEY, DEFAULT_MONITORING, DEFAULT_SCALE_LOCK, PUBLIC_BASEMAP_PRESETS, THEMATIC_PALETTE, buildIncidentReportHtml, buildMobileKmz, buildThematic,
+  clampZoom, combineMatchSets, constrainOrtho, coordinateRows, convertToWgs84, createZip, excelTableHtml, featureFieldValue, filterDefects, isEditableElement,
+  isScaleLocked, mergePolygonDrafts, offsetLine, patternDrafts, pushViewHistory, rotateGeometry, safeFileStem, stepViewHistory, translateGeometryMeters, uniqueFieldValues,
+  visibleBasemapPresets, type CoordinateSystem, type KmlLayerInput,
+} from '../map/clientLogic';
+import type {
+  DefectDisplayMode, DraftFeature, EntryDrawMode, ExternalLayerPref, LabelConfig, LayerPref, MonitoringData, MonitoringDisplay, MonitorSelection, ScaleLock, ThematicConfig, ThematicResult, ViewHistory, ViewSnapshot,
+} from '../map/clientTypes';
 
-const DEFAULT_CENTER: [number, number] = [53.688, 32.427];
-const DEFAULT_ZOOM = 5;
-const MIN_ZOOM = 2;
-const MAX_ZOOM = 19;
-// The features endpoint accepts an optional bbox; the whole world keeps the current branch fully loaded.
-const WORLD_BBOX = '-180,-90,180,90';
-const GEOMETRY_KINDS: GeometryKind[] = ['Point', 'LineString', 'Polygon'];
-const DRAW_LABEL: Record<GeometryKind, string> = { Point: 'افزودن نقطه', LineString: 'افزودن خط', Polygon: 'افزودن چندضلعی' };
-const GEOMETRY_LABEL: Record<string, string> = { Point: 'نقطه', LineString: 'خط', Polygon: 'چندضلعی' };
+const GEO = new GeoJSON();
+const DEFAULT_VIEW: ViewSnapshot = { center: [51.405, 35.705], zoom: 11.2, rotation: 0 };
+const DEFAULT_MONITOR: MonitoringDisplay = { showDefects: false, defectMode: 'list', showIncidents: false, incidentMode: 'items', showVisitBases: false, showVisitPolygon: false, showGps: false, spatialDefectFilter: false };
+const DRAFT_COLORS: Record<DraftFeature['changeType'], string> = { new: '#0f766e', edited: '#d97706', merged: '#7c3aed' };
+const BUILTIN_LABELS: Record<string, { fa: string; en: string }> = {
+  businessCode: { fa: 'کد شناسایی', en: 'Business code' }, state: { fa: 'وضعیت', en: 'State' }, areaTitle: { fa: 'امور', en: 'Area' },
+  layerTitle: { fa: 'لایه', en: 'Layer' }, typeTitle: { fa: 'نوع عارضه', en: 'Asset type' }, revision: { fa: 'بازنگری', en: 'Revision' },
+};
+type PanelKey = 'layers' | 'basemap' | 'search' | 'style' | 'thematic' | 'profiles' | 'external' | 'coords' | 'print';
+type BottomTab = 'entry' | 'monitor' | 'results' | null;
+type EntryTool = 'select' | EntryDrawMode | 'editVertex' | 'move';
+type MonitorTool = 'drawVisit' | 'drawGps' | null;
+type Condition = { id: string; layerId: string; fieldKey: string; operator: SearchOperator; value: string };
+type DraftHistory = { past: DraftFeature[][]; present: DraftFeature[]; future: DraftFeature[][] };
+type IdentifyState = { featureId: string; pixel: [number, number] } | null;
+type PrintPreview = { imageUrl: string; layout: 'landscape' | 'portrait'; title: string; subtitle: string; generatedAt: string; legend: { title: string; color: string }[]; scaleText: string; attribution: string; basemapOmitted: boolean; language: string };
 
-// ---------------------------------------------------------------------------
-// Pure helpers (style, formatting, validation)
-// ---------------------------------------------------------------------------
-
-function withAlpha(color: string | undefined, alpha: number, fallback: string): string {
-  const value = (color || fallback).trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
-  if (hex) {
-    const raw = hex[1].length === 3 ? hex[1].split('').map((c) => c + c).join('') : hex[1];
-    const r = parseInt(raw.slice(0, 2), 16);
-    const g = parseInt(raw.slice(2, 4), 16);
-    const b = parseInt(raw.slice(4, 6), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
-  }
-  const rgb = /^rgba?\(([^)]+)\)$/i.exec(value);
-  if (rgb) {
-    const parts = rgb[1].split(',').map((p) => Number(p.trim()));
-    if (parts.length >= 3 && parts.slice(0, 3).every((n) => Number.isFinite(n))) return `rgba(${parts[0]},${parts[1]},${parts[2]},${alpha})`;
-  }
-  return value;
+function readLocal<T>(key: string, fallback: T): T {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
 }
-
-/** OL style for one vector feature, honouring the layer style from the catalog and the current selection. */
-const MARKER_SHAPE_OPTIONS = [
-  { value: 'circle', label: 'دایره' }, { value: 'triangle', label: 'مثلث' }, { value: 'square', label: 'مربع' },
-  { value: 'diamond', label: 'لوزی' }, { value: 'star', label: 'ستاره' }, { value: 'cross', label: 'صلیب' },
-];
-const LINE_DASH_OPTIONS = [
-  { value: 'solid', label: 'پیوسته' }, { value: 'dashed', label: 'خط‌چین' }, { value: 'dotted', label: 'نقطه‌چین' },
-];
-const HATCH_PATTERN_OPTIONS = [
-  { value: 'none', label: 'بدون هاشور' }, { value: 'diagonal', label: 'هاشور مورب' }, { value: 'cross', label: 'هاشور ضربدری' },
-  { value: 'horizontal', label: 'خطوط افقی' }, { value: 'vertical', label: 'خطوط عمودی' }, { value: 'dots', label: 'نقطه‌ای (خال‌دار)' },
-];
-
-function styleWithDefaults(style?: LayerStyle): Required<LayerStyle> {
-  const s = style ?? {};
-  return {
-    color: s.color || '#0b6272',
-    strokeColor: s.strokeColor || s.color || '#084b58',
-    fillColor: s.fillColor || s.color || '#0b6272',
-    strokeWidth: Math.max(0.5, Number.isFinite(s.strokeWidth) ? Number(s.strokeWidth) : 2),
-    fillOpacity: Math.min(1, Math.max(0.05, Number.isFinite(s.fillOpacity) ? Number(s.fillOpacity) : 0.3)),
-    radius: Math.max(3, Number.isFinite(s.radius) ? Number(s.radius) : 6),
-    markerShape: s.markerShape ?? 'circle',
-    lineDash: s.lineDash ?? 'solid',
-    markerImage: s.markerImage ?? '',
-    hatchPattern: s.hatchPattern ?? 'none',
-    hatchColor: s.hatchColor ?? '#8a5a12',
-    hatchOpacity: Math.min(1, Math.max(0.05, Number.isFinite(s.hatchOpacity) ? Number(s.hatchOpacity) : 0.65)),
-    hatchSpacing: Math.min(24, Math.max(3, Number.isFinite(s.hatchSpacing) ? Number(s.hatchSpacing) : 8)),
-  };
+function writeLocal(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ }
 }
-
-const hatchPatternCache = new Map<string, CanvasPattern | null>();
-
-function createHatchPattern(pattern: string, color: string, opacity: number, spacing: number): CanvasPattern | null {
-  if (typeof document === 'undefined') return null;
-  const tile = Math.max(4, Math.min(48, Math.round(spacing)));
-  const canvas = document.createElement('canvas');
-  canvas.width = tile; canvas.height = tile;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const stroke = withAlpha(color, opacity, '#8a5a12');
-  ctx.strokeStyle = stroke; ctx.fillStyle = stroke; ctx.lineWidth = 1.3; ctx.lineCap = 'square';
-  if (pattern === 'diagonal' || pattern === 'cross') {
-    for (let offset = -tile; offset <= tile * 2; offset += tile) {
-      ctx.beginPath(); ctx.moveTo(offset, 0); ctx.lineTo(offset + tile, tile); ctx.stroke();
-      if (pattern === 'cross') { ctx.beginPath(); ctx.moveTo(offset, 0); ctx.lineTo(offset - tile, tile); ctx.stroke(); }
-    }
-  } else if (pattern === 'horizontal') {
-    ctx.beginPath(); ctx.moveTo(0, tile / 2); ctx.lineTo(tile, tile / 2); ctx.stroke();
-  } else if (pattern === 'vertical') {
-    ctx.beginPath(); ctx.moveTo(tile / 2, 0); ctx.lineTo(tile / 2, tile); ctx.stroke();
-  } else if (pattern === 'dots') {
-    ctx.beginPath(); ctx.arc(tile / 2, tile / 2, Math.max(1, tile * 0.12), 0, Math.PI * 2); ctx.fill();
-  }
-  return ctx.createPattern(canvas, 'repeat');
+function newId(prefix = 'id'): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
-
-function hatchFillFor(s: Required<LayerStyle>): Fill {
-  const base = new Fill({ color: withAlpha(s.fillColor, s.fillOpacity, '#0b6272') });
-  if (s.hatchPattern === 'none' || typeof document === 'undefined') return base;
-  const key = `${s.hatchPattern}|${s.hatchColor}|${s.hatchOpacity}|${s.hatchSpacing}`;
-  let pattern = hatchPatternCache.get(key);
-  if (pattern === undefined) {
-    pattern = createHatchPattern(s.hatchPattern, s.hatchColor, s.hatchOpacity, s.hatchSpacing);
-    hatchPatternCache.set(key, pattern);
-  }
-  return pattern ? new Fill({ color: pattern }) : base;
+function hexToRgba(hex: string | undefined, alpha: number, fallback = '#0f766e'): string {
+  let value = /^#[0-9a-f]{6}$/i.test(hex ?? '') ? hex! : /^#[0-9a-f]{3}$/i.test(hex ?? '') ? `#${hex!.slice(1).split('').map((c) => c + c).join('')}` : fallback;
+  return `rgba(${parseInt(value.slice(1, 3), 16)},${parseInt(value.slice(3, 5), 16)},${parseInt(value.slice(5, 7), 16)},${Math.max(0, Math.min(1, alpha))})`;
 }
-
-function buildStyles(style: LayerStyle | undefined, selected: boolean): Style[] {
-  const s = styleWithDefaults(style);
-  const strokeColor = s.strokeColor;
-  const fillColor = s.fillColor;
-  const strokeWidth = s.strokeWidth;
-  const opacity = s.fillOpacity;
-  const radius = s.radius;
-  const lineDash = s.lineDash === 'dashed' ? [8, 6] : s.lineDash === 'dotted' ? [2, 6] : undefined;
-  const pointFill = new Fill({ color: withAlpha(fillColor, Math.max(opacity, 0.85), '#0b6272') });
-  const pointStroke = new Stroke({ color: selected ? '#083b46' : strokeColor, width: selected ? strokeWidth + 1 : strokeWidth });
-  const markerImage = s.markerImage
-    ? new Icon({ src: s.markerImage, anchor: [0.5, 0.5], width: Math.round(Math.min(120, Math.max(16, radius * 3.2))) })
-    : s.markerShape === 'circle'
-      ? new CircleStyle({ radius, fill: pointFill, stroke: pointStroke })
-      : new RegularShape({
-        points: s.markerShape === 'triangle' ? 3 : s.markerShape === 'star' ? 5 : 4,
-        radius: s.markerShape === 'square' ? radius + 1.5 : radius + 2,
-        radius2: s.markerShape === 'star' ? radius * 0.48 : s.markerShape === 'cross' ? radius * 0.32 : undefined,
-        angle: s.markerShape === 'square' ? Math.PI / 4 : 0,
-        fill: pointFill,
-        stroke: pointStroke,
-      });
-  const styles: Style[] = [];
-  if (selected) {
-    styles.push(new Style({
-      image: new CircleStyle({ radius: radius + 4, fill: new Fill({ color: 'rgba(255,255,255,0.95)' }), stroke: new Stroke({ color: '#0b6272', width: 2 }) }),
-      stroke: new Stroke({ color: '#ffffff', width: strokeWidth + 5, lineJoin: 'round' as CanvasLineJoin, lineCap: 'round' as CanvasLineCap }),
-      fill: new Fill({ color: 'rgba(255,255,255,0.05)' }),
-    }));
-  }
-  styles.push(new Style({
-    image: markerImage,
-    stroke: new Stroke({
-      color: selected ? '#083b46' : strokeColor, width: selected ? strokeWidth + 2 : strokeWidth,
-      lineJoin: 'round' as CanvasLineJoin, lineCap: 'round' as CanvasLineCap, lineDash: selected ? undefined : lineDash,
-    }),
-    fill: hatchFillFor(s),
-  }));
-  return styles;
+function styleColor(style: LayerStyle | undefined, fallback = '#0f766e'): string {
+  return style?.fillColor || style?.color || style?.strokeColor || fallback;
 }
-
-function StylePreview({ style, geometryKind, size = 24 }: { style?: LayerStyle; geometryKind?: GeometryKind; size?: number }) {
-  const s = styleWithDefaults(style);
-  const patternId = `hatch-${useId().replace(/:/g, '')}`;
-  const stroke = s.strokeColor || s.color;
-  const sw = Math.max(1.5, Math.min(5, s.strokeWidth ?? 2));
-  const dash = s.lineDash === 'dashed' ? '6 4' : s.lineDash === 'dotted' ? '1.5 4' : undefined;
-  if (geometryKind === 'LineString') {
-    return (
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="style-preview-svg" aria-hidden="true">
-        <line x1={3} y1={size / 2} x2={size - 3} y2={size / 2} stroke={stroke} strokeWidth={Math.min(sw + 0.5, 4)} strokeDasharray={dash} strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (geometryKind === 'Polygon') {
-    const tile = Math.max(4, Math.min(20, s.hatchSpacing));
-    const hatch = s.hatchPattern !== 'none';
-    const hatchPath = s.hatchPattern === 'diagonal'
-      ? <path d={`M0 0 L${tile} ${tile}`} stroke={s.hatchColor} strokeOpacity={s.hatchOpacity} strokeWidth={Math.max(1, tile * 0.14)} fill="none" />
-      : s.hatchPattern === 'cross'
-        ? <><path d={`M0 0 L${tile} ${tile}`} stroke={s.hatchColor} strokeOpacity={s.hatchOpacity} strokeWidth={Math.max(1, tile * 0.14)} fill="none" /><path d={`M0 ${tile} L${tile} 0`} stroke={s.hatchColor} strokeOpacity={s.hatchOpacity} strokeWidth={Math.max(1, tile * 0.14)} fill="none" /></>
-        : s.hatchPattern === 'horizontal'
-          ? <line x1={0} y1={tile / 2} x2={tile} y2={tile / 2} stroke={s.hatchColor} strokeOpacity={s.hatchOpacity} strokeWidth={Math.max(1, tile * 0.14)} />
-          : s.hatchPattern === 'vertical'
-            ? <line x1={tile / 2} y1={0} x2={tile / 2} y2={tile} stroke={s.hatchColor} strokeOpacity={s.hatchOpacity} strokeWidth={Math.max(1, tile * 0.14)} />
-            : <circle cx={tile / 2} cy={tile / 2} r={Math.max(1, tile * 0.13)} fill={s.hatchColor} fillOpacity={s.hatchOpacity} />;
-    return (
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="style-preview-svg" aria-hidden="true">
-        {hatch ? <defs><pattern id={patternId} width={tile} height={tile} patternUnits="userSpaceOnUse">{hatchPath}</pattern></defs> : null}
-        <rect x={4} y={4} width={size - 8} height={size - 8} rx={2} fill={withAlpha(s.fillColor, s.fillOpacity, '#0b6272')} />
-        {hatch ? <rect x={4} y={4} width={size - 8} height={size - 8} rx={2} fill={`url(#${patternId})`} /> : null}
-        <rect x={4} y={4} width={size - 8} height={size - 8} rx={2} fill="none" stroke={stroke} strokeWidth={Math.min(sw + 0.5, 3)} strokeDasharray={dash} />
-      </svg>
-    );
-  }
-  if (s.markerImage) {
-    return (
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="style-preview-svg" aria-hidden="true">
-        <image href={s.markerImage} x={3} y={3} width={size - 6} height={size - 6} preserveAspectRatio="xMidYMid meet" />
-      </svg>
-    );
-  }
-  const center = size / 2;
-  const r = Math.min(size * 0.36, Math.max(3, s.radius * 0.85));
-  const pointsFor = (count: number, outer: number, inner?: number, rotation = -Math.PI / 2) => {
-    const total = inner ? count * 2 : count;
-    const points: string[] = [];
-    for (let i = 0; i < total; i++) {
-      const angle = rotation + (i * 2 * Math.PI) / total;
-      const rr = inner && i % 2 === 1 ? inner : outer;
-      points.push(`${center + rr * Math.cos(angle)},${center + rr * Math.sin(angle)}`);
-    }
-    return points.join(' ');
-  };
-  const fill = withAlpha(s.fillColor, Math.max(s.fillOpacity, 0.85), '#0b6272');
-  const shape = s.markerShape ?? 'circle';
-  const marker = shape === 'circle' ? (
-    <circle cx={center} cy={center} r={r} fill={fill} stroke={stroke} strokeWidth={Math.min(sw, 3)} />
-  ) : (
-    <polygon
-      points={shape === 'triangle' ? pointsFor(3, r * 1.18) : shape === 'square' ? pointsFor(4, r * 1.12, undefined, Math.PI / 4)
-        : shape === 'diamond' ? pointsFor(4, r * 1.25) : shape === 'star' ? pointsFor(5, r * 1.3, r * 0.55) : pointsFor(4, r * 1.3, r * 0.38)}
-      fill={fill} stroke={stroke} strokeWidth={Math.min(sw, 3)} strokeLinejoin="round"
-    />
-  );
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="style-preview-svg" aria-hidden="true">
-      <circle cx={center} cy={center} r={r + 3} fill="rgba(248,252,252,.9)" />
-      {marker}
-    </svg>
-  );
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob); const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-
-function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  const safe = /^#[0-9a-f]{6}$/i.test(value) ? value : '#0b6272';
-  return (
-    <div className="form-field">
-      <label className="map-field-label">{label}</label>
-      <div className="symbology-color-row">
-        <input type="color" value={safe} onChange={(event) => onChange(event.target.value)} aria-label={label} />
-        <span dir="ltr" className="soft-text">{value}</span>
-      </div>
-    </div>
-  );
+function downloadBytes(bytes: Uint8Array, filename: string, type = 'application/octet-stream'): void {
+  downloadBlob(new Blob([bytes as BlobPart], { type }), filename);
 }
-
-function attrText(value: any): React.ReactNode {
-  if (value === null || value === undefined || value === '') return <span className="muted">—</span>;
-  if (typeof value === 'boolean') return value ? 'بله' : 'خیر';
-  if (typeof value === 'object') return <span dir="ltr">{JSON.stringify(value)}</span>;
-  return String(value);
+function featureCenter3857(feature: FeatureLike): number[] | null {
+  const g = feature.getGeometry(); if (!g) return null;
+  if (g.getType() === 'Point') return (g as Point).getCoordinates();
+  if (g.getType() === 'LineString') return (g as LineString).getCoordinateAt(0.5);
+  if (g.getType() === 'Polygon' || g.getType() === 'MultiPolygon') { const p = (g as any).getInteriorPoint?.(); if (p) return p; }
+  const e = g.getExtent(); return [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2];
 }
-
-function formatAttr(field: SchemaField | undefined, value: any): React.ReactNode {
-  if (value === null || value === undefined || value === '') return <span className="muted">—</span>;
-  if (!field) return attrText(value);
-  if (field.type === 'boolean') return value === true || value === 'true' ? 'بله' : 'خیر';
-  if (field.type === 'enum') return <span>{field.enumValues?.find((e) => e.code === value)?.title ?? String(value)}</span>;
-  if (field.type === 'date') {
-    const jalali = typeof value === 'string' ? gregorianDateToJalali(value) : '';
-    return <span>{jalali || String(value)}{jalali ? <> <span className="muted" dir="ltr">({String(value).slice(0, 10)})</span></> : null}</span>;
-  }
-  if (typeof value === 'number') return <span>{new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 6 }).format(value)}{field.unit ? ` ${field.unit}` : ''}</span>;
-  return <span>{String(value)}{field.unit ? ` ${field.unit}` : ''}</span>;
+async function captureMapCanvas(map: OlMap): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    let settled = false; let timer: number | undefined;
+    const finish = () => {
+      if (settled) return; settled = true; if (timer !== undefined) window.clearTimeout(timer);
+      try {
+        const size = map.getSize(); if (!size || size[0] <= 0 || size[1] <= 0) throw new Error('capture_size');
+        const ratio = Math.max(1, Math.min(3, map.getPixelRatio() || window.devicePixelRatio || 1));
+        const output = document.createElement('canvas'); output.width = Math.round(size[0] * ratio); output.height = Math.round(size[1] * ratio);
+        const ctx = output.getContext('2d'); if (!ctx) throw new Error('capture_context');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, output.width, output.height); ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const viewport = map.getViewport();
+        const canvases = viewport ? viewport.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer') : [];
+        if (canvases.length === 0) throw new Error('capture_empty');
+        canvases.forEach((canvas) => {
+          if (canvas.width === 0 || canvas.height === 0) return;
+          const parent = canvas.parentElement; const opacity = parent?.style.opacity || canvas.style.opacity;
+          const alpha = opacity === '' || opacity == null ? 1 : Number(opacity); ctx.globalAlpha = Number.isFinite(alpha) ? alpha : 1;
+          const cw = parseFloat(canvas.style.width), ch = parseFloat(canvas.style.height); let matrix: number[] = [];
+          if (canvas.style.transform) { const match = /^matrix\(([^)]*)\)$/.exec(canvas.style.transform); if (match) matrix = match[1].split(',').map(Number); }
+          if (matrix.length < 6 || matrix.some((n) => !Number.isFinite(n))) { const sx = Number.isFinite(cw) && cw > 0 ? cw / canvas.width : 1 / ratio; const sy = Number.isFinite(ch) && ch > 0 ? ch / canvas.height : 1 / ratio; matrix = [sx, 0, 0, sy, 0, 0]; }
+          ctx.save(); ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]); ctx.drawImage(canvas, 0, 0); ctx.restore();
+        });
+        ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0); resolve(output);
+      } catch (error) { reject(error); }
+    };
+    map.once('rendercomplete', finish); timer = window.setTimeout(finish, 6000); map.renderSync();
+  });
 }
-
-function geometrySummary(geometry: GeoGeometry | null | undefined): string {
-  if (!geometry) return '—';
-  try {
-    if (geometry.type === 'Point') {
-      const [lon, lat] = geometry.coordinates as number[];
-      return `نقطه · طول ${faNum(Number(lon).toFixed(5))} · عرض ${faNum(Number(lat).toFixed(5))}`;
-    }
-    if (geometry.type === 'LineString') return `خط با ${faNum((geometry.coordinates as any[]).length)} رأس`;
-    if (geometry.type === 'Polygon') {
-      const rings = geometry.coordinates as any[][];
-      const holes = Math.max(0, rings.length - 1);
-      return `چندضلعی با ${faNum(rings[0]?.length ?? 0)} رأس${holes > 0 ? ` و ${faNum(holes)} حفره` : ''}`;
-    }
-  } catch { /* malformed geometry is reported as unknown */ }
-  return GEOMETRY_LABEL[geometry.type] ?? 'هندسه';
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-
-interface AttributeRow {
-  key: string;
-  id: string;
-  businessCode: string;
-  areaTitle: string;
-  areaCode: string;
-  typeTitle: string;
-  layerTitle: string;
-  state: string;
-  revision: number;
-  source: string;
-  geometrySummary: string;
-  attrs: Record<string, any>;
-}
-
-function buildAttributeRow(feature: GeoFeature, layerById: Map<string, LayerDef>, typeById: Map<string, EntityType>): AttributeRow {
-  const p = feature.properties;
-  const layer = layerById.get(p.layerId);
-  const type = typeById.get(p.typeId);
-  return {
-    key: p.id, id: p.id, businessCode: p.businessCode,
-    areaTitle: p.areaTitle ?? '—', areaCode: p.areaCode ?? '', typeTitle: type?.title ?? p.typeCode,
-    layerTitle: layer?.title ?? p.layerCode, state: p.state || '—', revision: p.revision,
-    source: p.isLocal ? 'محلی (نسخه خصوصی)' : 'منتشرشده (مرجع)', geometrySummary: geometrySummary(feature.geometry),
-    attrs: p.attrs ?? {},
-  };
-}
-
-function buildAttributeColumns(schema: EntitySchema | null | undefined, extraKeys: string[] = []): ColumnsType<AttributeRow> {
-  const fields = schema?.fields ?? [];
-  const columns: ColumnsType<AttributeRow> = [
-    {
-      title: 'کد شناسایی', dataIndex: 'businessCode', key: 'businessCode', fixed: 'right', width: 150,
-      sorter: (a, b) => a.businessCode.localeCompare(b.businessCode, 'fa'),
-      render: (value: string) => <strong dir="ltr">{value}</strong>,
-    },
-    {
-      title: 'امور', dataIndex: 'areaTitle', key: 'areaTitle', width: 190,
-      sorter: (a, b) => a.areaTitle.localeCompare(b.areaTitle, 'fa'),
-      render: (_: unknown, row) => row.areaTitle === '—' ? '—' : `${row.areaTitle}${row.areaCode ? ` (${row.areaCode})` : ''}`,
-    },
-    { title: 'نوع عارضه', dataIndex: 'typeTitle', key: 'typeTitle', width: 150 },
-    { title: 'لایه', dataIndex: 'layerTitle', key: 'layerTitle', width: 160 },
-    { title: 'وضعیت', dataIndex: 'state', key: 'state', width: 90 },
-    { title: 'بازنگری', dataIndex: 'revision', key: 'revision', width: 90, sorter: (a, b) => a.revision - b.revision, render: (value: number) => faNum(value) },
-    { title: 'منبع تغییر', dataIndex: 'source', key: 'source', width: 160 },
-    ...fields.map((field) => ({
-      title: `${field.title}${field.unit ? ` (${field.unit})` : ''}`,
-      key: `field-${field.key}`,
-      width: field.type === 'string' ? 190 : 150,
-      sorter: (a: AttributeRow, b: AttributeRow) => {
-        const va = a.attrs?.[field.key]; const vb = b.attrs?.[field.key];
-        if (typeof va === 'number' && typeof vb === 'number') return va - vb;
-        return String(va ?? '').localeCompare(String(vb ?? ''), 'fa', { numeric: true });
-      },
-      render: (_: unknown, row: AttributeRow) => formatAttr(field, row.attrs?.[field.key]),
-    })),
-    ...extraKeys.map((key) => ({
-      title: key, key: `extra-${key}`, width: 160,
-      render: (_: unknown, row: AttributeRow) => attrText(row.attrs?.[key]),
-    })),
-    { title: 'هندسه', dataIndex: 'geometrySummary', key: 'geometrySummary', width: 220 },
-  ];
-  return columns;
-}
-
-function branchStateLabel(state: string | undefined): string {
-  switch ((state ?? '').toLowerCase()) {
-    case 'open': return 'باز';
-    case 'posted': return 'ثبت‌شده';
-    case 'abandoned': return 'رها شده';
-    default: return state || '—';
-  }
-}
-
-function prettyJson(value: any): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'string') return value;
-  try { return JSON.stringify(value, null, 2); } catch { return String(value); }
-}
-
-// ---------------------------------------------------------------------------
-// Feature create / edit form (dynamic schema fields + zod validation)
-// ---------------------------------------------------------------------------
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-/** Field bounds: the contract uses min/max, the current backend catalog serialises minValue/maxValue. */
-function fieldMin(field: SchemaField): number | null {
-  return finiteNumber(field.min) ?? finiteNumber(field.minValue);
-}
-
-function fieldMax(field: SchemaField): number | null {
-  return finiteNumber(field.max) ?? finiteNumber(field.maxValue);
-}
-
-function normalizeRaw(field: SchemaField, raw: any): any {
-  if (field.type === 'boolean') return raw === undefined || raw === null ? false : !!raw;
-  if (field.type === 'integer' || field.type === 'decimal') {
-    if (raw === undefined || raw === null || raw === '') return undefined;
-    return typeof raw === 'number' ? raw : Number(raw);
-  }
-  return raw === undefined || raw === null ? '' : String(raw);
-}
-
-function fieldValidator(field: SchemaField, raw: any): string | null {
-  const value = normalizeRaw(field, raw);
-  if (!field.required && (value === undefined || value === '')) return null;
-  if (field.type === 'boolean') return typeof value === 'boolean' ? null : `${field.title} را مشخص کنید`;
-  if (field.type === 'integer' || field.type === 'decimal') {
-    if (typeof value !== 'number' || Number.isNaN(value)) return `${field.title} باید عدد باشد`;
-    let schema = z.number({ error: `${field.title} باید عدد باشد` });
-    if (field.type === 'integer') schema = schema.int(`${field.title} باید عدد صحیح باشد`);
-    const min = fieldMin(field); const max = fieldMax(field);
-    if (min !== null) schema = schema.min(min, `${field.title} نباید کمتر از ${faNum(min)} باشد`);
-    if (max !== null) schema = schema.max(max, `${field.title} نباید بیشتر از ${faNum(max)} باشد`);
-    const result = schema.safeParse(value);
-    return result.success ? null : (result.error.issues[0]?.message ?? `${field.title} معتبر نیست`);
-  }
-  let text = z.string({ error: `${field.title} الزامی است` }).trim().min(field.required ? 1 : 0, `${field.title} الزامی است`);
-  if (field.type === 'enum' && field.enumValues && field.enumValues.length > 0) {
-    const codes = field.enumValues.map((e) => e.code);
-    text = text.refine((v) => v === '' || codes.includes(v), `${field.title} باید یکی از مقادیر مجاز باشد`);
-  }
-  const result = text.safeParse(value);
-  return result.success ? null : (result.error.issues[0]?.message ?? `${field.title} معتبر نیست`);
-}
-
-function DateInput({ value, onChange, label }: { value?: string; onChange?: (value: string) => void; label?: string }) {
-  return (
-    <div>
-      <Input type="date" dir="ltr" value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} aria-label={label} />
-      {value ? <div className="soft-text" style={{ marginTop: 3 }}>شمسی: {gregorianDateToJalali(value)}</div> : null}
-    </div>
-  );
-}
-
-/**
- * Renders one schema field. Form.Item injects `value` + `onChange` (or `checked` for switches) into this
- * component, so it must forward those props to the real AntD control.
- */
-function FieldControl({ field, value, onChange, checked }: {
-  field: SchemaField;
-  value?: any;
-  checked?: boolean;
-  onChange?: (...args: any[]) => void;
-}) {
-  const label = `${field.title}${field.unit ? ` (${field.unit})` : ''}`;
-  switch (field.type) {
-    case 'integer':
-    case 'decimal': {
-      const min = fieldMin(field); const max = fieldMax(field);
-      return (
-        <InputNumber
-          style={{ width: '100%' }} dir="ltr" aria-label={label} value={value ?? null} onChange={onChange}
-          step={field.type === 'integer' ? 1 : 'any'} precision={field.type === 'integer' ? 0 : undefined}
-          min={min ?? undefined} max={max ?? undefined}
-          placeholder={min != null || max != null ? `بازه مجاز: ${min ?? '…'} تا ${max ?? '…'}` : undefined}
-        />
-      );
-    }
-    case 'boolean':
-      return <Switch checkedChildren="بله" unCheckedChildren="خیر" aria-label={label} checked={!!checked} onChange={onChange} />;
-    case 'enum':
-      return <Select aria-label={label} placeholder="انتخاب کنید" value={value} onChange={onChange} options={(field.enumValues ?? []).map((v) => ({ value: v.code, label: v.title || v.code }))} notFoundContent="مقدار مجازی تعریف نشده است" />;
-    case 'date':
-      return <DateInput label={label} value={value} onChange={onChange} />;
-    case 'reference':
-      return <Input dir="ltr" aria-label={label} placeholder="شناسه ارجاع" autoComplete="off" value={value ?? ''} onChange={onChange} />;
-    default:
-      return <Input aria-label={label} maxLength={500} autoComplete="off" value={value ?? ''} onChange={onChange} placeholder={field.required ? undefined : 'اختیاری'} />;
-  }
-}
-
-function FeatureFormModal(props: {
-  open: boolean;
-  title: string;
-  okText: string;
-  schema: EntitySchema;
-  initialBusinessCode?: string;
-  initialAttrs?: Record<string, any>;
-  templates?: FeatureTemplate[];
-  areas?: AreaInfo[];
-  initialAreaId?: string;
-  codeLabel?: string;
-  codePlaceholder?: string;
-  busy?: boolean;
-  onCancel: () => void;
-  onSubmit: (values: { businessCode: string; attrs: Record<string, any>; templateId?: string; areaId?: string }) => void;
-}) {
-  const [form] = Form.useForm();
-  const fields = props.schema.fields ?? [];
-  const [templateId, setTemplateId] = useState<string | undefined>(undefined);
-
-  const applyTemplate = (value?: string) => {
-    setTemplateId(value);
-    const selected = props.templates?.find((t) => t.id === value);
-    const businessCode = form.getFieldValue('businessCode');
-    const areaId = form.getFieldValue('areaId');
-    form.resetFields();
-    form.setFieldsValue({ businessCode, areaId, attrs: { ...(selected?.defaults ?? {}) } });
-  };
-
-  const initialValues = useMemo(() => {
-    const attrs: Record<string, any> = {};
-    for (const field of fields) {
-      const value = props.initialAttrs?.[field.key];
-      if (field.type === 'boolean') attrs[field.key] = value === true || value === 'true';
-      else if (value === undefined || value === null) attrs[field.key] = undefined;
-      else if (field.type === 'date') attrs[field.key] = String(value).slice(0, 10);
-      else attrs[field.key] = value;
-    }
-    return { businessCode: props.initialBusinessCode ?? '', areaId: props.initialAreaId ?? props.areas?.[0]?.id, attrs };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.schema.id, props.initialAreaId, props.areas]);
-
-  const initialAttrsRef = useRef(props.initialAttrs ?? {});
-  initialAttrsRef.current = props.initialAttrs ?? {};
-
-  const submit = (values: any) => {
-    // Keep attributes the schema does not know about (forward compatibility with server-side fields).
-    const attrs: Record<string, any> = { ...initialAttrsRef.current };
-    for (const field of fields) {
-      const raw = values.attrs?.[field.key];
-      if (field.type === 'boolean') { attrs[field.key] = !!raw; continue; }
-      if (raw === undefined || raw === null || raw === '') { delete attrs[field.key]; continue; }
-      attrs[field.key] = typeof raw === 'string' ? raw.trim() : raw;
-    }
-    props.onSubmit({ businessCode: String(values.businessCode ?? '').trim(), attrs, templateId, areaId: values.areaId });
-  };
-  const selectedTemplate = props.templates?.find((t) => t.id === templateId);
-
-  return (
-    <Modal
-      open={props.open} title={props.title} okText={props.okText} cancelText="انصراف" confirmLoading={props.busy}
-      onOk={() => form.submit()} onCancel={props.onCancel} width={640} destroyOnHidden maskClosable={!props.busy}
-    >
-      <Form form={form} layout="vertical" requiredMark={false} initialValues={initialValues} onFinish={submit} autoComplete="off">
-        {props.areas ? (
-          <Form.Item
-            name="areaId" label={<span>امور (محدوده سازمانی) <span className="req-star">*</span></span>}
-            rules={[{ required: true, message: 'انتخاب امور اجباری است' }]}
-          >
-            <Select
-              aria-label="انتخاب امور" showSearch optionFilterProp="label" placeholder="امور را انتخاب کنید"
-              options={props.areas.map((area) => ({ value: area.id, label: `${area.title} (${area.code})` }))}
-            />
-          </Form.Item>
-        ) : null}
-        {props.templates && props.templates.length > 0 ? (
-          <>
-            <Form.Item label="قالب درج (اختیاری)">
-              <Select
-                allowClear showSearch optionFilterProp="label" value={templateId} onChange={applyTemplate}
-                placeholder="بدون قالب — مقادیر را دستی وارد کنید"
-                options={props.templates.map((t) => ({ value: t.id, label: `${t.name}${t.composite?.components?.length ? ` — ${faNum(t.composite.components.length)} تجهیز همراه` : ''}` }))}
-                aria-label="انتخاب قالب درج"
-              />
-            </Form.Item>
-            {selectedTemplate?.composite?.components?.length ? (
-              <Alert
-                type="info" showIcon style={{ marginBottom: 12 }}
-                title={`این قالب ترکیبی است؛ همراه با عارضه اصلی ${faNum(selectedTemplate.composite.components.length)} تجهیز دیگر نیز با همان چیدمان ذخیره می‌شود`}
-                description={`تجهیزات همراه: ${selectedTemplate.composite.components.map((component, index) => `${component.typeTitle ?? component.typeCode ?? 'تجهیز'} ${faNum(index + 1)}`).join('، ')}`}
-              />
-            ) : null}
-          </>
-        ) : null}
-        <Form.Item
-          name="businessCode" label={<span>{props.codeLabel ?? 'کد شناسایی عارضه'} <span className="req-star">*</span></span>}
-          rules={[{ required: true, whitespace: true, message: 'کد شناسایی عارضه را وارد کنید' }, { max: 100, message: 'کد شناسایی حداکثر ۱۰۰ نویسه است' }]}
-        >
-          <Input dir="ltr" maxLength={100} placeholder={props.codePlaceholder ?? 'مثلاً EQ-1001'} />
-        </Form.Item>
-        {fields.length === 0 ? (
-          <Alert type="info" showIcon title="این نوع عارضه فیلد اختصاصی ندارد؛ فقط کد شناسایی و هندسه ثبت می‌شود." style={{ marginBottom: 8 }} />
-        ) : null}
-        <div className="two-col">
-          {fields.map((field) => (
-            <Form.Item
-              key={field.key} name={['attrs', field.key]} valuePropName={field.type === 'boolean' ? 'checked' : 'value'}
-              label={<span>{field.title}{field.unit ? ` (${field.unit})` : ''}{field.required ? <span className="req-star"> *</span> : null}</span>}
-              rules={[{ validator: async (_rule, value) => { const error = fieldValidator(field, value); if (error) throw new Error(error); } }]}
-            >
-              <FieldControl field={field} />
-            </Form.Item>
-          ))}
-        </div>
-      </Form>
-    </Modal>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Map page
-// ---------------------------------------------------------------------------
-
-type LayerRenderInfo = { style: LayerStyle; visible: boolean; minZoom: number; maxZoom: number };
-type VersionPlan = { branchId: string; branchName: string; planId: string | null; targetRevision: number };
-type PostResult = { revision?: number; affectedLayers: string[]; message: string };
-
-function regionAreaLabel(area: number): string {
-  if (area >= 1_000_000) return `مساحت محدوده: ${faNum(Math.round(area / 10_000) / 100)} کیلومترمربع`;
-  if (area >= 10_000) return `مساحت محدوده: ${faNum(Math.round(area / 100) / 100)} هکتار`;
-  return `مساحت محدوده: ${faNum(Math.round(area))} مترمربع`;
+function printSheetHtml(p: PrintPreview): string {
+  const fa = p.language !== 'en'; const dir = fa ? 'rtl' : 'ltr';
+  const lab = fa ? { n: 'شمال', s: 'مقیاس', l: 'راهنما' } : { n: 'N', s: 'Scale', l: 'Legend' };
+  const legend = p.legend.map((i) => `<li><i style="background:${escapeHtml(i.color)}"></i>${escapeHtml(i.title)}</li>`).join('');
+  return `<!doctype html><html lang="${fa ? 'fa' : 'en'}" dir="${dir}"><head><meta charset="utf-8"><title>${escapeHtml(p.title)}</title><style>@page{size:${p.layout === 'portrait' ? 'A4 portrait' : 'A4 landscape'};margin:10mm}*{box-sizing:border-box}body{font-family:Vazirmatn,Tahoma,sans-serif;margin:0;color:#142622;background:#fff}.sheet{padding:6mm;display:flex;flex-direction:column;gap:6mm;min-height:180mm}.head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f766e;padding-bottom:8px}h1{margin:0;font-size:22px}p{margin:3px 0 0;color:#526561;font-size:12px}.meta{font-size:11px;color:#64748b}.map{width:100%;object-fit:contain;max-height:125mm;border-radius:6px;border:1px solid #d7e2df}.bottom{display:flex;justify-content:space-between;gap:20px;font-size:11px}.legend{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:5px 12px}.legend li{display:flex;align-items:center;gap:6px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px}.north{display:inline-flex;flex-direction:column;align-items:center;font-weight:800;color:#0f766e;font-size:12px}.north:before{content:'▲';font-size:22px;line-height:1}</style></head><body><div class="sheet"><div class="head"><div><h1>${escapeHtml(p.title)}</h1>${p.subtitle ? `<p>${escapeHtml(p.subtitle)}</p>` : ''}</div><div class="meta">${escapeHtml(p.generatedAt)}<br>${escapeHtml(p.attribution)}</div></div><img class="map" src="${p.imageUrl}" alt=""><div class="bottom"><div><strong>${lab.l}</strong>${legend ? `<ul class="legend">${legend}</ul>` : ' —'}</div><div style="display:flex;gap:18px;align-items:flex-end"><div class="north">${lab.n}</div><div><strong>${lab.s}</strong><br>${escapeHtml(p.scaleText)}</div></div></div></div></body></html>`;
 }
 
 export default function MapPage() {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language === 'en' ? 'en' : 'fa';
+  const { message, modal } = AntApp.useApp();
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const savedInitialView = useMemo<ViewSnapshot | null>(() => {
+    const raw = readLocal<unknown>('webgis.lastView', null);
+    if (!raw || typeof raw !== 'object') return null;
+    const value = raw as Partial<ViewSnapshot>;
+    if (!Array.isArray(value.center) || value.center.length !== 2 || !value.center.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+    if (typeof value.zoom !== 'number' || !Number.isFinite(value.zoom)) return null;
+    return { center: [value.center[0], value.center[1]], zoom: clampZoom(value.zoom), rotation: typeof value.rotation === 'number' && Number.isFinite(value.rotation) ? value.rotation : 0 };
+  }, []);
+  const [panel, setPanel] = useState<PanelKey | null>(null);
+  const [bottomTab, setBottomTab] = useState<BottomTab>(null);
+  const [basemapKey, setBasemapKey] = useState<string>(() => { try { return localStorage.getItem('webgis.lastBasemapKey') || DEFAULT_BASEMAP_KEY; } catch { return DEFAULT_BASEMAP_KEY; } });
+  const [basemapError, setBasemapError] = useState(false);
+  const [hiddenBasemapKeys, setHiddenBasemapKeys] = useState<string[]>(() => readLocal('webgis.hiddenBasemaps', []));
+  const [layerPrefs, setLayerPrefs] = useState<Record<string, LayerPref>>(() => readLocal('webgis.layerPrefs', {}));
+  const [externalPrefs, setExternalPrefs] = useState<ExternalLayerPref[]>(() => readLocal('webgis.externalPrefs', []));
+  const [removedExternalIds, setRemovedExternalIds] = useState<string[]>(() => readLocal('webgis.removedExternalIds', []));
+  const [uploadingExternal, setUploadingExternal] = useState(false);
+  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
+  const [identify, setIdentify] = useState<IdentifyState>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [liveCoords, setLiveCoords] = useState<[number, number] | null>(null);
+  const [viewCenter, setViewCenter] = useState<[number, number]>(savedInitialView?.center ?? DEFAULT_VIEW.center);
+  const [currentZoom, setCurrentZoom] = useState(savedInitialView?.zoom ?? DEFAULT_VIEW.zoom);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [rectZoomActive, setRectZoomActive] = useState(false);
+  const [measureMode, setMeasureMode] = useState<'location' | 'distance' | 'area' | null>(null);
+  const [measureText, setMeasureText] = useState<string | null>(null);
+  const [targetLayerId, setTargetLayerId] = useState<string | null>(null);
+  const [searchMode, setSearchMode] = useState<'filter' | 'query'>('filter');
+  const [conditions, setConditions] = useState<Condition[]>([{ id: 'c1', layerId: '', fieldKey: 'businessCode', operator: 'contains', value: '' }]);
+  const [combinator, setCombinator] = useState<'AND' | 'OR'>('AND');
+  const [queryText, setQueryText] = useState('');
+  const [queryLayerId, setQueryLayerId] = useState<string | null>(null);
+  const [searchResultIds, setSearchResultIds] = useState<string[] | null>(null);
+  const [searchDisplay, setSearchDisplay] = useState<'items' | 'clusters'>('items');
+  const [searchSummary, setSearchSummary] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [quickQuery, setQuickQuery] = useState('');
+  const [styleLayerId, setStyleLayerId] = useState<string | null>(null);
+  const [thematicState, setThematicState] = useState<{ enabled: boolean; layerId: string | null; field1: string; field2: string | null }>({ enabled: false, layerId: null, field1: '', field2: null });
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+  const [saveProfileOpen, setSaveProfileOpen] = useState(false);
+  const [saveProfileName, setSaveProfileName] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [convertFrom, setConvertFrom] = useState<CoordinateSystem>('wgs84');
+  const [convertTo, setConvertTo] = useState<CoordinateSystem>('utm39n');
+  const [convertX, setConvertX] = useState('51.389');
+  const [convertY, setConvertY] = useState('35.6892');
+  const [printOptions, setPrintOptions] = useState({ layout: 'landscape' as 'landscape' | 'portrait', title: '', subtitle: '', includeLegend: true, includeBasemap: true });
+  const [printBusy, setPrintBusy] = useState(false);
+  const [printPreview, setPrintPreview] = useState<PrintPreview | null>(null);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const [draftHistory, setDraftHistory] = useState<DraftHistory>(() => {
+    const saved = readLocal<unknown>('webgis.entry.drafts', []);
+    return { past: [], present: Array.isArray(saved) ? saved.filter((d): d is DraftFeature => !!d && typeof d === 'object' && typeof (d as DraftFeature).id === 'string' && !!(d as DraftFeature).geometry) : [], future: [] };
+  });
+  const drafts = draftHistory.present;
+  const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
+  const [entryTool, setEntryTool] = useState<EntryTool>('select');
+  const [orthoMode, setOrthoMode] = useState<'free' | 'horizontal' | 'vertical'>('free');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [angleInput, setAngleInput] = useState(0);
+  const [offsetMeters, setOffsetMeters] = useState(50);
+  const [moveDx, setMoveDx] = useState(50);
+  const [moveDy, setMoveDy] = useState(0);
+  const [patternRows, setPatternRows] = useState(2);
+  const [patternCols, setPatternCols] = useState(3);
+  const [patternDx, setPatternDx] = useState(200);
+  const [patternDy, setPatternDy] = useState(200);
+  const [scaleLock, setScaleLock] = useState<ScaleLock>(() => ({ ...DEFAULT_SCALE_LOCK, ...readLocal('webgis.entry.scaleLock', {}) }));
+  const [monitoring, setMonitoring] = useState<MonitoringData>(() => {
+    const saved = readLocal<Partial<MonitoringData>>('webgis.monitoring', {});
+    return {
+      defects: Array.isArray(saved.defects) ? saved.defects : DEFAULT_MONITORING.defects,
+      visitBases: Array.isArray(saved.visitBases) ? saved.visitBases : DEFAULT_MONITORING.visitBases,
+      incidents: Array.isArray(saved.incidents) ? saved.incidents : DEFAULT_MONITORING.incidents,
+      gpsRoute: Array.isArray(saved.gpsRoute) ? saved.gpsRoute : DEFAULT_MONITORING.gpsRoute.map((p) => [...p] as [number, number]),
+      visitPolygon: saved.visitPolygon ?? null,
+    };
+  });
+  const [monitorDisplay, setMonitorDisplay] = useState<MonitoringDisplay>(() => ({ ...DEFAULT_MONITOR, ...readLocal('webgis.monitor.display', {}) }));
+  const [monitorPopup, setMonitorPopup] = useState<MonitorSelection>(null);
+  const [monitorTool, setMonitorTool] = useState<MonitorTool>(null);
+  const [gpsTracking, setGpsTracking] = useState(false);
 
   const meQuery = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/api/v1/me') });
-  const permissions = meQuery.data?.permissions ?? {};
-  const canView = !!permissions[PERM.MAP_VIEW];
-  const canCreate = !!permissions[PERM.EQUIPMENT_CREATE];
-  const canUpdate = !!permissions[PERM.EQUIPMENT_UPDATE];
-  const canDelete = !!permissions[PERM.EQUIPMENT_DELETE];
-  const canEditPrivate = !!permissions[PERM.VERSION_EDIT_PRIVATE];
-  const canReconcile = !!permissions[PERM.VERSION_RECONCILE];
-  const canPost = !!permissions[PERM.VERSION_POST];
-  const canProfiles = !!permissions[PERM.MAP_PROFILES];
-  const canPrint = !!permissions[PERM.MAP_PRINT];
-  const canUseTemplates = !!permissions[PERM.TEMPLATES_EXECUTE];
-  const canManageLayers = !!permissions[PERM.ADMIN_LAYERS];
-  const canEdit = canEditPrivate && (canCreate || canUpdate || canDelete);
-
-  // ---- UI state -----------------------------------------------------------
-  const [sidebarTab, setSidebarTab] = useState<'layers' | 'branches'>('layers');
-  const [branchId, setBranchId] = useState<string | null>(null);
-  const [basemapId, setBasemapId] = useState<string | null>(null);
-  const [layerVisible, setLayerVisible] = useState<Record<string, boolean>>({});
-  const [areaVisible, setAreaVisible] = useState<Record<string, boolean>>({});
-  const [targetLayerId, setTargetLayerId] = useState<string | null>(null);
-  const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
-  const [drawMode, setDrawMode] = useState<GeometryKind | null>(null);
-  const [pendingCreate, setPendingCreate] = useState<{ layerId: string; geometry: GeoGeometry } | null>(null);
-  const [editGeomMode, setEditGeomMode] = useState(false);
-  const [attrEditor, setAttrEditor] = useState<GeoFeature | null>(null);
-  const [mutationBusy, setMutationBusy] = useState(false);
-  const [measureKind, setMeasureKind] = useState<'LineString' | 'Polygon' | null>(null);
-  const [measureResult, setMeasureResult] = useState<string | null>(null);
-  const [snapEnabled, setSnapEnabled] = useState(true);
-  const [bulkMode, setBulkMode] = useState(false);
-  const [bulkGeometries, setBulkGeometries] = useState<GeoGeometry[]>([]);
-  const [bulkModalOpen, setBulkModalOpen] = useState(false);
-  const [toolbarPanel, setToolbarPanel] = useState<'measure' | 'export' | null>(null);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('geojson');
-  const [networkExporting, setNetworkExporting] = useState(false);
-  const [regionDrawMode, setRegionDrawMode] = useState(false);
-  const [regionGeometry, setRegionGeometry] = useState<GeoGeometry | null>(null);
-  const [regionAreaM2, setRegionAreaM2] = useState<number | null>(null);
-  const [regionPreview, setRegionPreview] = useState<PolygonExportPreview | null>(null);
-  const [regionPreviewLoading, setRegionPreviewLoading] = useState(false);
-  const [regionPreviewError, setRegionPreviewError] = useState<string | null>(null);
-  const [regionModalOpen, setRegionModalOpen] = useState(false);
-  const [regionExporting, setRegionExporting] = useState(false);
-  const [basemapPanelOpen, setBasemapPanelOpen] = useState(false);
-  const [basemapError, setBasemapError] = useState(false);
-  const [basemapLoaded, setBasemapLoaded] = useState(false);
-  const [basemapNotice, setBasemapNotice] = useState<string | null>(null);
-  const [basemapRetryTick, setBasemapRetryTick] = useState(0);
-  const [basemapViewState, setBasemapViewState] = useState({ outsideExtent: false, outsideLevel: false });
-  const [printLoading, setPrintLoading] = useState(false);
-  const [printConfirm, setPrintConfirm] = useState<{ message: string; code: string } | null>(null);
-  const [printPlan, setPrintPlan] = useState<BasemapPrintPlan | null>(null);
-  const [layerTableOpen, setLayerTableOpen] = useState(false);
-  const [layerTableId, setLayerTableId] = useState<string | null>(null);
-  const [layerTableSearch, setLayerTableSearch] = useState('');
-  const [layerTableHeight, setLayerTableHeight] = useState(() => {
-    try { const value = Number(localStorage.getItem('webgis.layerTable.height')); return Number.isFinite(value) && value >= 170 ? value : 420; } catch { return 420; }
-  });
-  const [infoMode, setInfoMode] = useState(false);
-  const [infoFeatureId, setInfoFeatureId] = useState<string | null>(null);
-  const [styleEditorId, setStyleEditorId] = useState<string | null>(null);
-  const [styleDraft, setStyleDraft] = useState<Required<LayerStyle>>(styleWithDefaults());
-  const [styleSaving, setStyleSaving] = useState(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [mapSidebarOpen, setMapSidebarOpen] = useState(() => {
-    try { return localStorage.getItem('webgis.map.sidebar.open') !== '0'; } catch { return true; }
-  });
-
-  const [newBranchOpen, setNewBranchOpen] = useState(false);
-  const [branchBusy, setBranchBusy] = useState(false);
-  const [deletingBranchId, setDeletingBranchId] = useState<string | null>(null);
-  const [newBranchForm] = Form.useForm();
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureBusy, setCaptureBusy] = useState(false);
-  const [captureForm] = Form.useForm();
-
-  const [versionOpen, setVersionOpen] = useState(false);
-  const [versionBusy, setVersionBusy] = useState<'reconcile' | 'resolve' | 'post' | null>(null);
-  const [versionError, setVersionError] = useState<string | null>(null);
-  const [reconcile, setReconcile] = useState<ReconcileResult | null>(null);
-  const [plan, setPlan] = useState<VersionPlan | null>(null);
-  const [resolutions, setResolutions] = useState<Record<string, 'local' | 'remote'>>({});
-  const [postResult, setPostResult] = useState<PostResult | null>(null);
-  const [postedBranchName, setPostedBranchName] = useState('');
-
-  const [saveProfileOpen, setSaveProfileOpen] = useState(false);
-  const [saveProfileId, setSaveProfileId] = useState<string | undefined>();
-  const [savingProfile, setSavingProfile] = useState(false);
-
-  // ---- Server data --------------------------------------------------------
-  const catalogQuery = useQuery({ queryKey: ['catalog'], queryFn: () => api<Catalog>('/api/v1/catalog'), enabled: canView });
-  const basemapsQuery = useQuery({ queryKey: ['basemaps'], queryFn: () => api<BasemapCatalogResponse>('/api/webgis/v1/basemaps'), enabled: canView });
-  const featuresQuery = useQuery({
-    queryKey: ['features', branchId ?? 'default'],
-    queryFn: () => api<FeatureCollection>(`/api/v1/features${buildQuery({ branchId: branchId ?? undefined, bbox: WORLD_BBOX })}`),
-    enabled: canView,
-  });
-  const branchesQuery = useQuery({
-    queryKey: ['branches'], queryFn: () => api<{ items: Branch[] }>('/api/v1/versions/branches'),
-    enabled: canView && canEditPrivate,
-  });
-  const profilesQuery = useQuery({
-    queryKey: ['profiles'], queryFn: () => api<{ items: MapProfile[] }>('/api/v1/profiles'),
-    enabled: canView && canProfiles,
-  });
-  const templatesQuery = useQuery({
-    queryKey: ['templates'], queryFn: () => api<{ items: FeatureTemplate[] }>('/api/v1/templates'),
-    enabled: canView && canCreate && canEditPrivate && canUseTemplates,
-  });
-  const areasQuery = useQuery({
-    queryKey: ['areas'], queryFn: () => api<{ items: AreaInfo[] }>('/api/v1/areas'),
-    enabled: canView,
-  });
-
+  const canProfiles = !!meQuery.data?.permissions?.[PERM.MAP_PROFILES];
+  const canPrint = !!meQuery.data?.permissions?.[PERM.MAP_PRINT];
+  const canImport = !!meQuery.data?.permissions?.[PERM.FIELD_IMPORT];
+  const catalogQuery = useQuery({ queryKey: ['catalog'], queryFn: () => api<Catalog>('/api/v1/catalog') });
+  const featuresQuery = useQuery({ queryKey: ['features', 'default'], queryFn: () => api<FeatureCollection>(`/api/v1/features${buildQuery({ bbox: '-180,-90,180,90' })}`) });
+  const basemapsQuery = useQuery({ queryKey: ['basemaps'], queryFn: () => api<BasemapCatalogResponse>('/api/webgis/v1/basemaps') });
+  const profilesQuery = useQuery({ queryKey: ['profiles'], queryFn: () => api<{ items: MapProfile[] }>('/api/v1/profiles'), enabled: canProfiles });
   const catalog = catalogQuery.data;
-  const features = useMemo(() => featuresQuery.data?.features ?? [], [featuresQuery.data]);
-  const areas = useMemo(() => areasQuery.data?.items ?? [], [areasQuery.data]);
-  const layerGroups = useMemo(
-    () => [...(catalog?.layerGroups ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title, 'fa')),
-    [catalog],
-  );
-  const visibleFeatures = useMemo(
-    () => features.filter((feature) => !feature.properties.areaId || areaVisible[feature.properties.areaId] !== false),
-    [features, areaVisible],
-  );
+  const features = featuresQuery.data?.features ?? [];
   const layers = useMemo(() => [...(catalog?.layers ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [catalog]);
-  const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
-  const typeById = useMemo(() => new Map((catalog?.entityTypes ?? []).map((t) => [t.id, t])), [catalog]);
-  const basemaps = useMemo(
-    () => [...(basemapsQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.id.localeCompare(b.id)),
-    [basemapsQuery.data],
-  );
-  const branches = useMemo(
-    () => (branchesQuery.data?.items ?? []).filter((b) => (b.state ?? 'Open').toLowerCase() === 'open'),
-    [branchesQuery.data],
-  );
-  const activeBranch = branchId ? branches.find((b) => b.id === branchId) ?? null : null;
-  const effectiveBranchId = activeBranch?.id ?? null;
-  const selectedBasemap = basemaps.find((b) => b.id === basemapId) ?? null;
-  const selectedFeature = visibleFeatures.find((f) => f.id === selectedFeatureId) ?? null;
-  const infoFeature = infoFeatureId ? visibleFeatures.find((f) => f.id === infoFeatureId) ?? null : null;
-  const selectedLayer = selectedFeature ? layerById.get(selectedFeature.properties.layerId) : undefined;
-  const selectedType = selectedFeature ? typeById.get(selectedFeature.properties.typeId) : undefined;
-  const targetLayer = targetLayerId ? layerById.get(targetLayerId) ?? null : null;
-  const canCreateNow = canCreate && canEditPrivate && !!activeBranch && !!targetLayer && (areasQuery.data?.items?.length ?? 0) > 0 && GEOMETRY_KINDS.includes(targetLayer.geometryKind);
-  const canUpdateNow = canUpdate && canEditPrivate && !!activeBranch;
-  const canDeleteNow = canDelete && canEditPrivate && !!activeBranch;
-  const ownProfiles = useMemo(
-    () => (profilesQuery.data?.items ?? []).filter((p) => p.isOwner && !p.isSystem),
-    [profilesQuery.data],
-  );
-  const templates = useMemo(() => templatesQuery.data?.items ?? [], [templatesQuery.data]);
-  const targetTemplates = useMemo(() => templates.filter((t) => t.typeId === targetLayer?.typeId), [templates, targetLayer]);
-  const captureFeatureOptions = useMemo(
-    () => features.map((feature) => ({
-      value: feature.id,
-      label: `${feature.properties.businessCode} · ${typeById.get(feature.properties.typeId)?.title ?? feature.properties.typeCode}${feature.properties.isLocal ? ' · محلی' : ''}`,
-    })).sort((a, b) => a.label.localeCompare(b.label, 'fa')),
-    [features, typeById],
-  );
-  const tableLayer = layerTableId ? layerById.get(layerTableId) ?? null : null;
-  const tableType = tableLayer ? typeById.get(tableLayer.typeId) : undefined;
-  const styleEditorLayer = styleEditorId ? layerById.get(styleEditorId) ?? null : null;
-  const tableRows = useMemo(
-    () => layerTableId ? visibleFeatures.filter((f) => f.properties.layerId === layerTableId).map((f) => buildAttributeRow(f, layerById, typeById)) : [],
-    [visibleFeatures, layerTableId, layerById, typeById],
-  );
-  const tableExtraKeys = useMemo(() => {
-    const known = new Set((tableType?.schema?.fields ?? []).map((f) => f.key));
-    const keys = new Set<string>();
-    for (const row of tableRows) for (const key of Object.keys(row.attrs)) if (!known.has(key)) keys.add(key);
-    return [...keys];
-  }, [tableRows, tableType]);
-  const tableColumns = useMemo(() => buildAttributeColumns(tableType?.schema, tableExtraKeys), [tableType, tableExtraKeys]);
-  const filteredTableRows = useMemo(() => {
-    const q = layerTableSearch.trim().toLowerCase();
-    if (!q) return tableRows;
-    return tableRows.filter((row) => `${row.businessCode} ${row.areaTitle} ${row.areaCode} ${row.typeTitle} ${row.layerTitle} ${row.state} ${JSON.stringify(row.attrs)}`.toLowerCase().includes(q));
-  }, [tableRows, layerTableSearch]);
+  const layerById = useMemo(() => new Map(layers.map((layer) => [layer.id, layer])), [layers]);
+  const typeById = useMemo(() => new Map((catalog?.entityTypes ?? []).map((type) => [type.id, type])), [catalog]);
+  const orgBasemaps = useMemo(() => [...(basemapsQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [basemapsQuery.data]);
+  const profiles = profilesQuery.data?.items ?? [];
+  const ownProfiles = profiles.filter((p) => p.isOwner && !p.isSystem);
+  const systemProfile = profiles.find((p) => p.isSystem) ?? null;
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
+  const externalIds = useMemo(() => new Set([...externalPrefs.map((p) => p.layerId), ...removedExternalIds]), [externalPrefs, removedExternalIds]);
+  const orgLayers = useMemo(() => layers.filter((layer) => !externalIds.has(layer.id)), [layers, externalIds]);
+  const externalLayers = useMemo(() => externalPrefs.map((pref) => ({ pref, layer: layerById.get(pref.layerId) })).filter((item): item is { pref: ExternalLayerPref; layer: LayerDef } => !!item.layer), [externalPrefs, layerById]);
+  const searchableLayers = orgLayers;
+  const selectedFeature = features.find((f) => f.id === selectedFeatureId) ?? null;
+  const scaleLockedNow = isScaleLocked(scaleLock, currentZoom);
+  const thematicResult: ThematicResult = useMemo(() => {
+    if (!thematicState.enabled || !thematicState.field1) return { legend: [], colors: {} };
+    return buildThematic(features, thematicState.layerId, { field1: thematicState.field1, field2: thematicState.field2, palette: THEMATIC_PALETTE });
+  }, [features, thematicState]);
+  const searchCtx = useMemo(() => ({ layerById, typeById }), [layerById, typeById]);
+  const visibleBasemaps = useMemo(() => visibleBasemapPresets(hiddenBasemapKeys, []), [hiddenBasemapKeys]);
+  const selectedBasemap = useMemo(() => {
+    if (basemapKey.startsWith('public:')) return PUBLIC_BASEMAP_PRESETS.find((b) => b.key === basemapKey) ?? null;
+    if (basemapKey.startsWith('org:')) {
+      const item = orgBasemaps.find((b) => b.id === basemapKey.slice(4));
+      return item ? { key: basemapKey, titleFa: item.title, titleEn: item.title, group: 'org' as const, attribution: item.attribution, maxZoom: 21, online: true, id: item.id, item } : null;
+    }
+    return null;
+  }, [basemapKey, orgBasemaps]);
+  const visibleDefects = useMemo(() => filterDefects(monitoring, monitorDisplay.spatialDefectFilter), [monitoring, monitorDisplay.spatialDefectFilter]);
 
-  // ---- OpenLayers object refs (never trigger renders) ---------------------
+  const styleRef = useRef<any>({});
+  styleRef.current = { layerById, typeById, layerPrefs, thematicEnabled: thematicState.enabled, thematicColors: thematicResult.colors, externalIds, externalPrefs, selectedFeatureId, searchResultIds, searchMode, language, selectedDraftIds };
+  const clickRef = useRef<any>({});
+  clickRef.current = { entryTool, bottomTab, searchMode, searchResultIds, externalIds, monitorDisplay, language };
+  const draftsRef = useRef(drafts); draftsRef.current = drafts;
+  const monitorToolRef = useRef<MonitorTool>(null); monitorToolRef.current = monitorTool;
+  const historyRef = useRef<ViewHistory>({ items: [savedInitialView ?? DEFAULT_VIEW], index: 0 });
+  const [history, setHistoryState] = useState<ViewHistory>(historyRef.current);
+  const setHistory = (next: ViewHistory) => { historyRef.current = next; setHistoryState(next); };
+  const setMonitorDisplayPersisted = (updater: (prev: MonitoringDisplay) => MonitoringDisplay) => {
+    setMonitorDisplay((prev) => { const next = updater(prev); writeLocal('webgis.monitor.display', next); return next; });
+  };
+
   const mapElRef = useRef<HTMLDivElement | null>(null);
-  const mapMainRef = useRef<HTMLElement | null>(null);
   const mapRef = useRef<OlMap | null>(null);
-  const vectorSourceRef = useRef<VectorSource | null>(null);
-  const vectorLayerRef = useRef<VectorLayer | null>(null);
-  const measureSourceRef = useRef<VectorSource | null>(null);
-  const regionSourceRef = useRef<VectorSource | null>(null);
-  const draftSourceRef = useRef<VectorSource | null>(null);
   const basemapGroupRef = useRef<LayerGroup | null>(null);
   const basemapHandleRef = useRef<BasemapTileHandle | null>(null);
   const basemapGenerationRef = useRef(0);
-  const basemapConflictHandledRef = useRef<Set<string>>(new Set());
-  const dblClickRef = useRef<DoubleClickZoom | null>(null);
+  const mainSourceRef = useRef<VectorSource | null>(null);
+  const mainLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const tempSourceRef = useRef<VectorSource | null>(null);
+  const draftSourceRef = useRef<VectorSource | null>(null);
+  const draftLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const searchSourceRef = useRef<VectorSource | null>(null);
+  const searchLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const searchClusterLayerRef = useRef<VectorLayer<Cluster> | null>(null);
+  const defectSourceRef = useRef<VectorSource | null>(null);
+  const defectLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const defectClusterLayerRef = useRef<VectorLayer<Cluster> | null>(null);
+  const defectHeatLayerRef = useRef<HeatmapLayer | null>(null);
+  const incidentSourceRef = useRef<VectorSource | null>(null);
+  const incidentLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const incidentClusterLayerRef = useRef<VectorLayer<Cluster> | null>(null);
+  const visitBaseSourceRef = useRef<VectorSource | null>(null);
+  const visitBaseLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const visitPolygonSourceRef = useRef<VectorSource | null>(null);
+  const visitPolygonLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const gpsSourceRef = useRef<VectorSource | null>(null);
+  const gpsLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const featureMapRef = useRef<Map<string, Feature<Geometry>>>(new Map());
+  const draftFeatureMapRef = useRef<Map<string, Feature<Geometry>>>(new Map());
   const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const dockResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
-  const layersRef = useRef<Map<string, LayerRenderInfo>>(new Map());
-  const selectionRef = useRef<string | null>(null);
-  const uiRef = useRef({ allowSelect: true });
-  const infoModeRef = useRef(false);
+  const dblClickRef = useRef<DoubleClickZoom | null>(null);
+  const overviewControlRef = useRef<OverviewMap | null>(null);
+  const gpsWatchRef = useRef<number | null>(null);
   const appliedProfileRef = useRef<string | null>(null);
-  const initialFitDoneRef = useRef(false);
-  const regionPreviewTokenRef = useRef(0);
+  const initialFitDoneRef = useRef(!!savedInitialView);
+  const lastPointerUpdateRef = useRef(0);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Latest-value refs read by OL handlers / the style function (which are created once).
-  layersRef.current = new Map(layers.map((l) => [l.id, {
-    style: l.style ?? {}, visible: layerVisible[l.id] !== false, minZoom: l.minZoom ?? 0, maxZoom: l.maxZoom ?? 24,
-  }]));
-  selectionRef.current = selectedFeatureId;
-  infoModeRef.current = infoMode;
-  uiRef.current.allowSelect = !drawMode && !editGeomMode && !measureKind && !bulkMode && !regionDrawMode;
-
-  const styleFunction = (feature: FeatureLike, resolution: number): Style[] | undefined => {
-    const layerId = feature.get('layerId') as string | undefined;
-    const info = layerId ? layersRef.current.get(layerId) : undefined;
-    if (!info || !info.visible) return undefined;
-    const zoom = mapRef.current?.getView().getZoomForResolution(resolution);
-    if (zoom != null && info.maxZoom > 0 && (zoom < info.minZoom || zoom > info.maxZoom)) return undefined;
-    return buildStyles(info.style, selectionRef.current != null && String(feature.getId()) === selectionRef.current);
+  const commitDrafts = (next: DraftFeature[] | ((current: DraftFeature[]) => DraftFeature[])) => {
+    setDraftHistory((h) => ({ past: [...h.past.slice(-59), h.present], present: typeof next === 'function' ? next(h.present) : next, future: [] }));
   };
-  const styleFunctionRef = useRef(styleFunction);
-  styleFunctionRef.current = styleFunction;
+  const undoDrafts = () => setDraftHistory((h) => h.past.length === 0 ? h : { past: h.past.slice(0, -1), present: h.past[h.past.length - 1], future: [h.present, ...h.future] });
+  const redoDrafts = () => setDraftHistory((h) => h.future.length === 0 ? h : { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) });
 
-  /** Fits the view to every currently loaded feature; returns false when there is nothing to fit. */
-  function fitAllFeatures(duration = 0): boolean {
-    const map = mapRef.current;
-    if (!map) return false;
-    let combined: number[] | null = null;
-    for (const f of featureMapRef.current.values()) {
-      const geom = f.getGeometry();
-      if (!geom) continue;
-      combined = combined ? extendExtent(combined, geom.getExtent()) : geom.getExtent().slice();
+  function markerImage(shape: string | undefined, color: string, radius: number) {
+    const fill = new Fill({ color }); const stroke = new Stroke({ color: '#ffffff', width: Math.max(1.2, radius * 0.17) });
+    switch (shape) {
+      case 'triangle': return new RegularShape({ points: 3, radius: radius * 1.15, radius2: 0, fill, stroke });
+      case 'square': return new RegularShape({ points: 4, radius, radius2: radius, angle: Math.PI / 4, fill, stroke });
+      case 'diamond': return new RegularShape({ points: 4, radius: radius * 1.15, radius2: 0, fill, stroke });
+      case 'star': return new RegularShape({ points: 5, radius: radius * 1.25, radius2: radius * 0.52, fill, stroke });
+      case 'cross': return new RegularShape({ points: 4, radius, radius2: radius * 0.32, angle: Math.PI / 4, fill, stroke });
+      default: return new CircleStyle({ radius, fill, stroke });
     }
-    if (!combined) return false;
-    map.getView().fit(combined, { padding: [60, 60, 60, 60], maxZoom: 16, duration });
-    return true;
+  }
+  function markerStyle(shape: string | undefined, color: string, radius: number, rotation = 0) {
+    if ((!shape || shape === 'circle') && rotation === 0) return markerImage('circle', color, radius);
+    if ((!shape || shape === 'circle') && rotation !== 0) return new RegularShape({ points: 3, radius: radius * 1.2, radius2: radius * 0.35, rotation, fill: new Fill({ color }), stroke: new Stroke({ color: '#ffffff', width: 1.5 }) });
+    const base = markerImage(shape, color, radius) as RegularShape; if (rotation !== 0) base.setRotation(rotation); return base;
+  }
+  function mainStyle(feature: FeatureLike, resolution: number): Style[] | undefined {
+    const s = styleRef.current; const layerId = feature.get('layerId') as string; const layer = s.layerById.get(layerId) as LayerDef | undefined;
+    if (!layer) return undefined;
+    if (s.externalIds.has(layerId)) { const ext = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId); if (!ext) return undefined; }
+    if (s.searchMode === 'filter' && s.searchResultIds && !s.searchResultIds.includes(String(feature.getId()))) return undefined;
+    const pref: LayerPref = s.layerPrefs[layerId] ?? {}; if (pref.visible === false) return undefined;
+    const opacity = pref.opacity ?? 1; const base: LayerStyle = { ...(layer.style ?? {}), ...(pref.style ?? {}) };
+    const extColor = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId)?.color;
+    const color = (s.thematicEnabled ? s.thematicColors[String(feature.getId())] : undefined) ?? extColor ?? styleColor(base);
+    const zoom = mapRef.current?.getView().getZoomForResolution(resolution) ?? 12; const type = feature.getGeometry()?.getType(); const styles: Style[] = [];
+    const selected = s.selectedFeatureId === String(feature.getId());
+    if (type === 'Point' || type === 'MultiPoint') {
+      const radius = Math.max(3, base.radius ?? 6);
+      styles.push(new Style({ image: markerStyle(base.markerShape, color, selected ? radius + 2 : radius)}));
+    } else if (type === 'LineString' || type === 'MultiLineString') {
+      const width = Math.max(1, base.strokeWidth ?? 2.5); const dash = base.lineDash === 'dashed' ? [9, 6] : base.lineDash === 'dotted' ? [2, 5] : undefined;
+      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5, lineCap: 'round' })}));
+      styles.push(new Style({ stroke: new Stroke({ color: hexToRgba(base.strokeColor || color, 0.92 * opacity), width: selected ? width + 1.5 : width, lineDash: dash, lineCap: 'round', lineJoin: 'round' })}));
+    } else if (type === 'Polygon' || type === 'MultiPolygon') {
+      const alpha = (base.fillOpacity ?? 0.24) * opacity; const width = Math.max(1, base.strokeWidth ?? 2);
+      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5 }), fill: new Fill({ color: 'rgba(255,255,255,.25)' })}));
+      styles.push(new Style({ fill: new Fill({ color: hexToRgba(color, alpha) }), stroke: new Stroke({ color: hexToRgba(base.strokeColor || color, 0.95 * opacity), width: selected ? width + 1.5 : width })}));
+    }
+    const label = pref.label;
+    if (label?.field && zoom >= label.minZoom && zoom <= label.maxZoom) {
+      const raw = featureFieldValue({ id: String(feature.getId()), properties: { ...(feature.getProperties() as any) }, geometry: null, type: 'Feature' }, label.field);
+      if (raw !== null && raw !== undefined && raw !== '') {
+        const schema = s.typeById.get(feature.get('typeId') as string)?.schema?.fields?.find((f: any) => f.key === label.field);
+        const text = schema?.enumValues ? schema.enumValues.find((v: any) => v.code === raw)?.title ?? String(raw) : typeof raw === 'boolean' ? (raw ? t('common.yes') : t('common.no')) : String(raw);
+        styles.push(new Style({ text: new Text({ text, font: `600 ${Math.max(8, label.fontSize)}px Vazirmatn, Tahoma, sans-serif`, fill: new Fill({ color: label.color || '#142622' }), stroke: new Stroke({ color: 'rgba(255,255,255,.92)', width: 3 }), offsetY: type === 'Point' || type === 'MultiPoint' ? -(Math.max(3, base.radius ?? 6) + 9) : -10, overflow: true, placement: 'point' })}));
+      }
+    }
+    return styles.length > 0 ? styles : undefined;
+  }
+  function draftStyle(feature: FeatureLike, resolution: number): Style[] | undefined {
+    const s = styleRef.current; const changeType = (feature.get('changeType') as DraftFeature['changeType']) ?? 'new';
+    const color = (feature.get('color') as string) || DRAFT_COLORS[changeType]; const selected = s.selectedDraftIds.includes(String(feature.getId()));
+    const angle = (Number(feature.get('symbolAngle') ?? 0) * Math.PI) / 180; const type = feature.getGeometry()?.getType(); const styles: Style[] = [];
+    if (selected) {
+      if (type === 'Point') styles.push(new Style({ image: new CircleStyle({ radius: 15, fill: new Fill({ color: 'rgba(59,130,246,.18)' }), stroke: new Stroke({ color: '#3b82f6', width: 2 }) })}));
+      else if (type === 'LineString' || type === 'MultiLineString') styles.push(new Style({ stroke: new Stroke({ color: 'rgba(59,130,246,.35)', width: 9 })}));
+      else styles.push(new Style({ stroke: new Stroke({ color: 'rgba(59,130,246,.45)', width: 6 }), fill: new Fill({ color: 'rgba(59,130,246,.08)' })}));
+    }
+    if (type === 'Point') styles.push(new Style({ image: markerStyle(angle === 0 ? 'circle' : 'triangle', color, selected ? 9 : 8, angle)}));
+    else if (type === 'LineString' || type === 'MultiLineString') styles.push(new Style({ stroke: new Stroke({ color, width: selected ? 4.5 : 3.5, lineDash: changeType === 'new' ? undefined : [9, 5] })}));
+    else styles.push(new Style({ fill: new Fill({ color: hexToRgba(color, 0.3) }), stroke: new Stroke({ color, width: selected ? 4 : 3, lineDash: changeType === 'merged' ? [10, 5] : undefined })}));
+    const name = feature.get('name') as string | undefined; const zoom = mapRef.current?.getView().getZoomForResolution(resolution) ?? 12;
+    if (name && zoom >= 12) styles.push(new Style({ text: new Text({ text: name, font: '600 11px Vazirmatn, sans-serif', fill: new Fill({ color: DRAFT_COLORS[changeType] }), stroke: new Stroke({ color: 'rgba(255,255,255,.94)', width: 3 }), offsetY: -17}) }));
+    return styles;
   }
 
-  // ---- Map initialisation (once) ------------------------------------------
+  // Map initialization (once).
   useEffect(() => {
-    const el = mapElRef.current;
-    if (!el) return;
-    const source = new VectorSource();
-    const vectorLayer = new VectorLayer({ source, style: (feature, resolution) => styleFunctionRef.current(feature, resolution), zIndex: 10 });
-    const measureSource = new VectorSource();
-    const measureLayer = new VectorLayer({
-      source: measureSource, zIndex: 20,
-      style: new Style({
-        stroke: new Stroke({ color: '#d97706', width: 2.5, lineDash: [7, 5] }),
-        fill: new Fill({ color: 'rgba(217, 119, 6, .12)' }),
-        image: new CircleStyle({ radius: 5, fill: new Fill({ color: '#d97706' }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }),
-      }),
-    });
-    const regionSource = new VectorSource();
-    const regionLayer = new VectorLayer({
-      source: regionSource, zIndex: 25,
-      style: new Style({
-        stroke: new Stroke({ color: '#0e7490', width: 3, lineDash: [9, 5] }),
-        fill: new Fill({ color: 'rgba(14, 116, 144, .14)' }),
-        image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#0e7490' }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }),
-      }),
-    });
-    const draftSource = new VectorSource();
-    const draftLayer = new VectorLayer({
-      source: draftSource, zIndex: 15,
-      style: new Style({
-        stroke: new Stroke({ color: '#7c3aed', width: 3 }),
-        fill: new Fill({ color: 'rgba(124, 58, 237, .16)' }),
-        image: new CircleStyle({ radius: 7, fill: new Fill({ color: '#7c3aed' }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
-      }),
-    });
-    const view = new View({ center: fromLonLat(DEFAULT_CENTER), zoom: DEFAULT_ZOOM, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM });
+    const el = mapElRef.current; if (!el) return;
+    const initial = historyRef.current.items[0];
+    const view = new View({ center: fromLonLat(initial.center), zoom: initial.zoom, rotation: initial.rotation, minZoom: 2, maxZoom: 22 });
     const basemapGroup = new LayerGroup({ layers: [], zIndex: 0 });
+    const mainSource = new VectorSource();
+    const mainLayer = new VectorLayer({ source: mainSource, zIndex: 10, style: (feature, resolution) => mainStyleRef.current(feature, resolution) });
+    const draftSource = new VectorSource();
+    const draftLayer = new VectorLayer({ source: draftSource, zIndex: 18, style: (feature, resolution) => draftStyleRef.current(feature, resolution) });
+    const tempSource = new VectorSource();
+    const tempLayer = new VectorLayer({ source: tempSource, zIndex: 22, style: new Style({ stroke: new Stroke({ color: '#d97706', width: 2.5, lineDash: [7, 5] }), fill: new Fill({ color: 'rgba(217,119,6,.12)' }), image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#d97706' }), stroke: new Stroke({ color: '#fff', width: 2 }) }) }) });
+    const searchSource = new VectorSource();
+    const searchClusterSource = new Cluster({ distance: 48, source: searchSource });
+    const searchLayer = new VectorLayer({ source: searchSource, zIndex: 32, style: new Style({ image: new RegularShape({ points: 3, radius: 12, radius2: 0, rotation: Math.PI, fill: new Fill({ color: '#e11d48' }), stroke: new Stroke({ color: '#fff', width: 2 }), displacement: [0, -7] }) }) });
+    const searchClusterLayer = new VectorLayer({ source: searchClusterSource, zIndex: 31, style: (feature) => { const size = (feature.get('features') as Feature[] | undefined)?.length ?? 1; return new Style({ image: new CircleStyle({ radius: 15 + Math.min(10, Math.sqrt(size) * 2), fill: new Fill({ color: 'rgba(225,29,72,.86)' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(size), fill: new Fill({ color: '#fff' }), font: '700 12px Vazirmatn, sans-serif' }) }); } });
+    const defectSource = new VectorSource();
+    const defectClusterSource = new Cluster({ distance: 46, source: defectSource });
+    const defectLayer = new VectorLayer({ source: defectSource, zIndex: 42, style: (feature) => { const sev = feature.get('severity'); const color = sev === 'critical' ? '#dc2626' : sev === 'major' ? '#d97706' : '#2563eb'; return new Style({ image: new CircleStyle({ radius: sev === 'critical' ? 9 : 7, fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(feature.get('label') ?? ''), offsetY: -16, font: '700 10px Vazirmatn, sans-serif', fill: new Fill({ color: '#172321' }), stroke: new Stroke({ color: 'rgba(255,255,255,.92)', width: 3 }) }) }); } });
+    const defectClusterLayer = new VectorLayer({ source: defectClusterSource, zIndex: 43, style: (feature) => { const children = feature.get('features') as Feature[] | undefined; const size = children?.length ?? 1; const critical = children?.some((f) => f.get('severity') === 'critical'); return new Style({ image: new CircleStyle({ radius: 15 + Math.min(12, Math.sqrt(size) * 2.5), fill: new Fill({ color: critical ? 'rgba(220,38,38,.88)' : 'rgba(217,119,6,.88)' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(size), fill: new Fill({ color: '#fff' }), font: '700 12px Vazirmatn, sans-serif' }) }); } });
+    const defectHeatLayer = new HeatmapLayer({ source: defectSource, zIndex: 41, radius: 26, blur: 20, weight: (feature) => Number(feature.get('weight') ?? 0.5), gradient: ['#eff6ff', '#93c5fd', '#fde047', '#fb923c', '#dc2626'] }); defectHeatLayer.setVisible(false);
+    const incidentSource = new VectorSource(); const incidentClusterSource = new Cluster({ distance: 44, source: incidentSource });
+    const incidentLayer = new VectorLayer({ source: incidentSource, zIndex: 45, style: (feature) => new Style({ image: new RegularShape({ points: 4, radius: 10, radius2: 0, rotation: Math.PI / 4, fill: new Fill({ color: '#b91c1c' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(feature.get('label') ?? ''), offsetY: -18, font: '700 10px Vazirmatn, sans-serif', fill: new Fill({ color: '#7f1d1d' }), stroke: new Stroke({ color: 'rgba(255,255,255,.92)', width: 3 }) }) }) });
+    const incidentClusterLayer = new VectorLayer({ source: incidentClusterSource, zIndex: 46, style: (feature) => { const size = (feature.get('features') as Feature[] | undefined)?.length ?? 1; return new Style({ image: new RegularShape({ points: 4, radius: 15 + Math.min(10, Math.sqrt(size) * 2), radius2: 0, rotation: Math.PI / 4, fill: new Fill({ color: 'rgba(185,28,28,.88)' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(size), fill: new Fill({ color: '#fff' }), font: '700 12px Vazirmatn, sans-serif' }) }); } });
+    const visitBaseSource = new VectorSource();
+    const visitBaseLayer = new VectorLayer({ source: visitBaseSource, zIndex: 50, style: (feature) => new Style({ image: new RegularShape({ points: 4, radius: 11, radius2: 11, fill: new Fill({ color: '#0f766e' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(feature.get('label') ?? ''), offsetY: -20, font: '700 11px Vazirmatn, sans-serif', fill: new Fill({ color: '#0f3d38' }), stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: 3 }) }) }) });
+    const visitPolygonSource = new VectorSource(); const visitPolygonLayer = new VectorLayer({ source: visitPolygonSource, zIndex: 8, style: new Style({ fill: new Fill({ color: 'rgba(15,118,110,.08)' }), stroke: new Stroke({ color: '#0f766e', width: 2, lineDash: [8, 6] }) }) });
+    const gpsSource = new VectorSource(); const gpsLayer = new VectorLayer({ source: gpsSource, zIndex: 55, style: new Style({ stroke: new Stroke({ color: '#2563eb', width: 3 }), image: new CircleStyle({ radius: 5, fill: new Fill({ color: '#2563eb' }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }) }) });
     const map = new OlMap({
       target: el,
-      layers: [basemapGroup, vectorLayer, draftLayer, measureLayer, regionLayer],
+      layers: [basemapGroup, visitPolygonLayer, mainLayer, draftLayer, tempLayer, searchLayer, searchClusterLayer, defectHeatLayer, defectLayer, defectClusterLayer, incidentLayer, incidentClusterLayer, visitBaseLayer, gpsLayer],
       view,
-      controls: defaultControls({ attribution: false, zoom: false, rotate: false }).extend([
-        new ScaleLine({ units: 'metric', bar: false, minWidth: 90, text: true }),
-      ]),
+      controls: defaultControls({ attribution: false, zoom: false, rotate: false }).extend([new ScaleLine({ units: 'metric', bar: false, minWidth: 90, text: true })]),
       interactions: defaultInteractions({ altShiftDragRotate: false, pinchRotate: false }),
     });
-    const dblClick = map.getInteractions().getArray().find((i) => i instanceof DoubleClickZoom) as DoubleClickZoom | undefined;
-    dblClickRef.current = dblClick ?? null;
-    mapRef.current = map;
-    vectorSourceRef.current = source;
-    vectorLayerRef.current = vectorLayer;
-    measureSourceRef.current = measureSource;
-    regionSourceRef.current = regionSource;
-    draftSourceRef.current = draftSource;
-    basemapGroupRef.current = basemapGroup;
-    basemapGenerationRef.current++;
+    dblClickRef.current = (map.getInteractions().getArray().find((i) => i instanceof DoubleClickZoom) as DoubleClickZoom | undefined) ?? null;
+    Object.assign(mapRef, { current: map }); Object.assign(basemapGroupRef, { current: basemapGroup }); Object.assign(mainSourceRef, { current: mainSource }); Object.assign(mainLayerRef, { current: mainLayer });
+    Object.assign(tempSourceRef, { current: tempSource }); Object.assign(draftSourceRef, { current: draftSource }); Object.assign(draftLayerRef, { current: draftLayer });
+    Object.assign(searchSourceRef, { current: searchSource }); Object.assign(searchLayerRef, { current: searchLayer }); Object.assign(searchClusterLayerRef, { current: searchClusterLayer });
+    Object.assign(defectSourceRef, { current: defectSource }); Object.assign(defectLayerRef, { current: defectLayer }); Object.assign(defectClusterLayerRef, { current: defectClusterLayer });
+    Object.assign(defectHeatLayerRef, { current: defectHeatLayer }); Object.assign(incidentSourceRef, { current: incidentSource }); Object.assign(incidentLayerRef, { current: incidentLayer });
+    Object.assign(incidentClusterLayerRef, { current: incidentClusterLayer }); Object.assign(visitBaseSourceRef, { current: visitBaseSource }); Object.assign(visitBaseLayerRef, { current: visitBaseLayer });
+    Object.assign(visitPolygonSourceRef, { current: visitPolygonSource }); Object.assign(visitPolygonLayerRef, { current: visitPolygonLayer }); Object.assign(gpsSourceRef, { current: gpsSource }); Object.assign(gpsLayerRef, { current: gpsLayer });
 
     map.on('singleclick', (evt) => {
-      if (!uiRef.current.allowSelect) return;
-      const hit = map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, {
-        hitTolerance: 6, layerFilter: (layer) => layer === vectorLayerRef.current,
-      });
-      const hitId = hit ? String(hit.getId()) : null;
-      setSelectedFeatureId(hitId);
-      if (hitId && infoModeRef.current) setInfoFeatureId(hitId);
+      const clicks = clickRef.current;
+      if (clicks.entryTool && clicks.entryTool !== 'select') return;
+      if (clicks.bottomTab === 'monitor' && monitorToolRef.current) return;
+      const monitorLayers: VectorLayer<any>[] = [];
+      if (clicks.monitorDisplay.showDefects && clicks.monitorDisplay.defectMode === 'list' && defectLayerRef.current) monitorLayers.push(defectLayerRef.current);
+      if (clicks.monitorDisplay.showDefects && clicks.monitorDisplay.defectMode === 'cluster' && defectClusterLayerRef.current) monitorLayers.push(defectClusterLayerRef.current);
+      if (clicks.monitorDisplay.showIncidents) { const l = clicks.monitorDisplay.incidentMode === 'cluster' ? incidentClusterLayerRef.current : incidentLayerRef.current; if (l) monitorLayers.push(l); }
+      if (clicks.monitorDisplay.showVisitBases && visitBaseLayerRef.current) monitorLayers.push(visitBaseLayerRef.current);
+      const monitorHit = monitorLayers.length > 0 ? map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, { hitTolerance: 7, layerFilter: (layer) => monitorLayers.includes(layer as any) }) : undefined;
+      if (monitorHit) {
+        const children = monitorHit.get('features') as Feature<Geometry>[] | undefined;
+        if (children && children.length > 1) {
+          const extent = children.reduce((acc, child) => { const c = (child.getGeometry() as Point).getCoordinates(); return extendExtent(acc, [c[0], c[1], c[0], c[1]]); }, [Infinity, Infinity, -Infinity, -Infinity]);
+          view.fit(extent, { padding: [90, 90, 90, 90], maxZoom: (view.getZoom() ?? 12) + 2, duration: 300 });
+        } else {
+          const target = children && children.length > 0 ? children[0] : monitorHit; const kind = target.get('monitorKind') as 'defect' | 'incident' | 'visitBase' | undefined; const id = target.get('monitorId') as string | undefined;
+          if (kind && id) { setMonitorPopup({ kind, id, pixel: [evt.pixel[0], evt.pixel[1]] }); setIdentify(null); setSelectedFeatureId(null); return; }
+        }
+      }
+      if (clicks.bottomTab === 'entry') {
+        const draftHit = map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, { hitTolerance: 7, layerFilter: (layer) => layer === draftLayerRef.current });
+        if (draftHit) {
+          const id = String(draftHit.getId()); const shift = (evt.originalEvent as MouseEvent | undefined)?.shiftKey;
+          setSelectedDraftIds((prev) => shift ? (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]) : [id]);
+          setIdentify(null); setSelectedFeatureId(null); setMonitorPopup(null); return;
+        }
+      }
+      const hit = map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, { hitTolerance: 6, layerFilter: (layer) => layer === mainLayerRef.current });
+      if (hit) {
+        const id = String(hit.getId());
+        if (clicks.searchMode === 'filter' && clicks.searchResultIds && !clicks.searchResultIds.includes(id)) { setIdentify(null); setSelectedFeatureId(null); return; }
+        setIdentify({ featureId: id, pixel: [evt.pixel[0], evt.pixel[1]] }); setSelectedFeatureId(id); setMonitorPopup(null);
+        if (clicks.bottomTab === 'entry') setSelectedDraftIds([]);
+      } else { setIdentify(null); setSelectedFeatureId(null); if (clicks.bottomTab !== 'entry') setMonitorPopup(null); }
     });
-
     map.on('pointermove', (evt) => {
-      const tip = tooltipRef.current;
-      if (!tip) return;
+      const now = performance.now();
+      if (now - lastPointerUpdateRef.current > 45) { lastPointerUpdateRef.current = now; const [lon, lat] = toLonLat(evt.coordinate); setLiveCoords([lon, lat]); }
+      const tip = tooltipRef.current; if (!tip) return;
       if (evt.dragging) { tip.style.display = 'none'; return; }
-      const hit = map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, {
-        hitTolerance: 4, layerFilter: (layer) => layer === vectorLayerRef.current,
-      });
-      const code = hit?.get('businessCode') as string | undefined;
-      if (hit && code) {
-        tip.textContent = code;
-        tip.style.display = 'block';
-        tip.style.left = `${evt.pixel[0]}px`;
-        tip.style.top = `${evt.pixel[1]}px`;
-      } else {
-        tip.style.display = 'none';
+      const clicks = clickRef.current; if (clicks.entryTool !== 'select' || (clicks.bottomTab === 'monitor' && monitorToolRef.current)) { tip.style.display = 'none'; return; }
+      const hit = map.forEachFeatureAtPixel(evt.pixel, (f) => f as Feature<Geometry>, { hitTolerance: 5, layerFilter: (layer) => layer === mainLayerRef.current });
+      if (!hit) { tip.style.display = 'none'; return; }
+      const s = styleRef.current; const layerId = hit.get('layerId') as string;
+      if (s.externalIds.has(layerId) && !s.externalPrefs.some((p: ExternalLayerPref) => p.layerId === layerId)) { tip.style.display = 'none'; return; }
+      const schemaFields = s.typeById.get(hit.get('typeId') as string)?.schema?.fields ?? [];
+      const attrKeys = Object.keys((hit.get('attrs') as Record<string, unknown> | undefined) ?? {});
+      const configured = s.layerPrefs[layerId]?.tooltipFields as string[] | undefined;
+      const fields: string[] = configured ?? (schemaFields.length > 0 ? schemaFields.slice(0, 4).map((f: any) => f.key) : attrKeys.slice(0, 4));
+      if (fields.length === 0) { tip.style.display = 'none'; return; }
+      const title = document.createElement('strong'); title.textContent = String(hit.get('businessCode') ?? ''); tip.replaceChildren(title);
+      for (const key of fields) {
+        const schema = schemaFields.find((f: any) => f.key === key);
+        const raw = key === 'businessCode' ? hit.get('businessCode') : key === 'state' ? hit.get('state') : key === 'areaTitle' ? hit.get('areaTitle') : key === 'layerTitle' ? s.layerById.get(layerId)?.title : (hit.get('attrs') as Record<string, any> | undefined)?.[key];
+        if (raw === null || raw === undefined || raw === '') continue;
+        let display = String(raw);
+        if (schema?.enumValues) display = schema.enumValues.find((v: any) => v.code === raw)?.title ?? display;
+        if (typeof raw === 'boolean') display = raw ? t('common.yes') : t('common.no');
+        const row = document.createElement('span'); row.textContent = `${schema?.title ?? (s.language === 'en' ? key : BUILTIN_LABELS[key]?.fa ?? key)}: ${display}`; tip.appendChild(row);
       }
+      tip.style.display = 'flex'; tip.style.left = `${evt.pixel[0]}px`; tip.style.top = `${evt.pixel[1]}px`;
     });
-
-    const hideTooltip = () => { if (tooltipRef.current) tooltipRef.current.style.display = 'none'; };
-    el.addEventListener('pointerleave', hideTooltip);
-
+    const hideTip = () => { if (tooltipRef.current) tooltipRef.current.style.display = 'none'; };
+    el.addEventListener('pointerleave', hideTip);
+    map.on('moveend', () => {
+      const v = map.getView(); const c = v.getCenter(); if (!c) return; const zoom = v.getZoom() ?? DEFAULT_VIEW.zoom; const [lon, lat] = toLonLat(c);
+      const snapshot: ViewSnapshot = { center: [lon, lat], zoom, rotation: v.getRotation() }; const next = pushViewHistory(historyRef.current, snapshot);
+      if (next !== historyRef.current) setHistory(next); writeLocal('webgis.lastView', snapshot); setViewCenter([lon, lat]); setCurrentZoom(zoom);
+    });
     return () => {
-      el.removeEventListener('pointerleave', hideTooltip);
-      map.setTarget(undefined);
-      mapRef.current = null;
-      vectorSourceRef.current = null;
-      vectorLayerRef.current = null;
-      measureSourceRef.current = null;
-      regionSourceRef.current = null;
-      draftSourceRef.current = null;
-      basemapGenerationRef.current++;
-      basemapHandleRef.current?.dispose();
-      basemapHandleRef.current = null;
-      basemapGroup.getLayers().clear();
-      basemapGroupRef.current = null;
-      basemapConflictHandledRef.current.clear();
-      dblClickRef.current = null;
-      featureMapRef.current = new Map();
-      // A fresh map instance (e.g. React StrictMode remount in dev) must get its initial profile/fit again.
-      appliedProfileRef.current = null;
-      initialFitDoneRef.current = false;
+      el.removeEventListener('pointerleave', hideTip);
+      if (gpsWatchRef.current !== null) navigator.geolocation?.clearWatch(gpsWatchRef.current); gpsWatchRef.current = null;
+      basemapGenerationRef.current++; basemapHandleRef.current?.dispose(); basemapHandleRef.current = null; map.setTarget(undefined);
+      mapRef.current = null; basemapGroupRef.current = null; mainSourceRef.current = null; mainLayerRef.current = null; tempSourceRef.current = null; draftSourceRef.current = null;
+      draftLayerRef.current = null; searchSourceRef.current = null; searchLayerRef.current = null; searchClusterLayerRef.current = null; defectSourceRef.current = null;
+      defectLayerRef.current = null; defectClusterLayerRef.current = null; defectHeatLayerRef.current = null; incidentSourceRef.current = null; incidentLayerRef.current = null;
+      incidentClusterLayerRef.current = null; visitBaseSourceRef.current = null; visitBaseLayerRef.current = null; visitPolygonSourceRef.current = null; visitPolygonLayerRef.current = null;
+      gpsSourceRef.current = null; gpsLayerRef.current = null; featureMapRef.current = new Map(); draftFeatureMapRef.current = new Map(); dblClickRef.current = null; appliedProfileRef.current = null;
     };
-  }, []);
-
-  // Re-style features when visibility, selection or the catalog changes.
-  useEffect(() => {
-    vectorLayerRef.current?.changed();
-  }, [layerVisible, selectedFeatureId, catalog]);
-
-  // Default visibility / target layer once the catalog arrives.
-  useEffect(() => {
-    if (!catalog) return;
-    setLayerVisible((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const l of catalog.layers) if (!(l.id in next)) { next[l.id] = l.isVisible !== false; changed = true; }
-      return changed ? next : prev;
-    });
-    setTargetLayerId((prev) => {
-      if (prev && catalog.layers.some((l) => l.id === prev)) return prev;
-      const sorted = [...catalog.layers].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-      return (sorted.find((l) => l.isVisible !== false) ?? sorted[0])?.id ?? null;
-    });
-  }, [catalog]);
-
-  // Basemap catalog refresh/disable: never keep a stale basemap id or cached image.
-  useEffect(() => {
-    if (!basemapsQuery.isSuccess) return;
-    if (basemapId && !basemaps.some((item) => item.id === basemapId)) {
-      setBasemapId(null);
-      setBasemapNotice('نقشه پایه انتخاب‌شده غیرفعال شده یا دیگر در دسترس نیست؛ نمایش بدون پس‌زمینه ادامه می‌یابد.');
-    }
-  }, [basemapsQuery.isSuccess, basemaps, basemapId]);
-
-  // Basemap is the only thing replaced inside the fixed LayerGroup below operational layers.
-  // Map, View, interactions, sketch, selection, undo and all operational layers stay intact.
-  useEffect(() => {
-    const map = mapRef.current;
-    const group = basemapGroupRef.current;
-    if (!map || !group) return;
-    const generation = ++basemapGenerationRef.current;
-    basemapHandleRef.current?.dispose();
-    basemapHandleRef.current = null;
-    group.getLayers().clear();
-    setBasemapError(false);
-    setBasemapLoaded(false);
-    if (!selectedBasemap) return;
-    const refreshKeys = basemapConflictHandledRef.current;
-    const refreshOnce = () => {
-      const key = `${selectedBasemap.id}:${selectedBasemap.revision}`;
-      if (refreshKeys.has(key)) return;
-      refreshKeys.add(key);
-      void queryClient.invalidateQueries({ queryKey: ['basemaps'], exact: true });
-    };
-    const { layer, handle } = createBasemapTileLayer(selectedBasemap, {
-      isCurrent: () => basemapGenerationRef.current === generation,
-      onTileError: () => { if (basemapGenerationRef.current === generation) setBasemapError(true); },
-      onConflict: refreshOnce,
-      onForbidden: refreshOnce,
-      onUnauthorized: () => { window.location.replace('/login?reason=session-ended'); },
-      onTileLoad: () => { if (basemapGenerationRef.current === generation) setBasemapLoaded(true); },
-    });
-    basemapHandleRef.current = handle;
-    group.getLayers().push(layer);
-    return () => {
-      handle.dispose();
-      if (basemapHandleRef.current === handle) basemapHandleRef.current = null;
-      group.getLayers().clear();
-    };
-  }, [selectedBasemap, basemapRetryTick, queryClient]);
-
-  // Track whether the current view is outside the selected basemap's extent or level range.
-  // Nothing here changes the view or zoom automatically.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const update = () => {
-      if (!selectedBasemap) { setBasemapViewState({ outsideExtent: false, outsideLevel: false }); return; }
-      const size = map.getSize();
-      const view = map.getView();
-      const viewExtent = size ? view.calculateExtent(size) : [0, 0, 0, 0];
-      const outsideExtent = isViewOutsideBasemap(selectedBasemap, viewExtent);
-      const resolution = view.getResolution();
-      const range = basemapZoomRange(selectedBasemap);
-      const outsideLevel = !range ? true : isResolutionOutsideBasemap(selectedBasemap, resolution);
-      setBasemapViewState((prev) => prev.outsideExtent === outsideExtent && prev.outsideLevel === outsideLevel ? prev : { outsideExtent, outsideLevel });
-    };
-    update();
-    const view = map.getView();
-    map.on('moveend', update);
-    view.on('change:resolution', update);
-    return () => { map.un('moveend', update); view.un('change:resolution', update); };
-  }, [selectedBasemap]);
-
-  // Rebuild vector features from the API (EPSG:4326 -> EPSG:3857).
-  useEffect(() => {
-    const source = vectorSourceRef.current;
-    if (!source) return;
-    source.clear();
-    const map = new Map<string, Feature<Geometry>>();
-    const format = new GeoJSON();
-    for (const f of visibleFeatures) {
-      if (!f?.geometry) continue;
-      try {
-        const olFeature = format.readFeature(
-          { type: 'Feature', id: f.id, geometry: f.geometry, properties: { ...(f.properties ?? {}) } } as any,
-          { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' },
-        ) as Feature<Geometry>;
-        olFeature.setId(f.id);
-        olFeature.setProperties({ ...(f.properties ?? {}), businessCode: f.properties?.businessCode ?? f.id });
-        map.set(f.id, olFeature);
-        source.addFeature(olFeature);
-      } catch { /* skip malformed geometry instead of breaking the whole layer */ }
-    }
-    featureMapRef.current = map;
-    vectorLayerRef.current?.changed();
-  }, [visibleFeatures]);
-
-  // Drop a selection whose feature disappeared (e.g. after a refetch or branch switch).
-  useEffect(() => {
-    if (selectedFeatureId && featuresQuery.isSuccess && !featuresQuery.isFetching && !visibleFeatures.some((f) => f.id === selectedFeatureId)) {
-      setSelectedFeatureId(null);
-    }
-  }, [visibleFeatures, featuresQuery.isFetching, featuresQuery.isSuccess, selectedFeatureId]);
-
-  useEffect(() => {
-    try { localStorage.setItem('webgis.layerTable.height', String(Math.round(layerTableHeight))); } catch { /* storage unavailable */ }
-  }, [layerTableHeight]);
-
-  useEffect(() => {
-    if (editGeomMode && !selectedFeature) setEditGeomMode(false);
-  }, [editGeomMode, selectedFeature]);
-
-  // If the selected branch vanished from the open-branch list, fall back to the default branch.
-  useEffect(() => {
-    if (!branchId || !branchesQuery.isSuccess || branchesQuery.isFetching) return;
-    if (!branches.some((b) => b.id === branchId)) {
-      setBranchId(null); setSelectedFeatureId(null); setEditGeomMode(false); setDrawMode(null);
-    }
-  }, [branchId, branches, branchesQuery.isSuccess, branchesQuery.isFetching]);
-
-  // ---- Map profile: explicit ?profile=<id> or startup personal default / system profile ----
-  const requestedProfileId = searchParams.get('profile');
-  useEffect(() => {
-    if (!requestedProfileId) appliedProfileRef.current = null;
-  }, [requestedProfileId]);
-  useEffect(() => {
-    if (!catalog || !mapRef.current) return;
-    if (canProfiles && profilesQuery.isLoading) return;
-    if (basemapsQuery.isLoading) return;
-    const profiles = profilesQuery.data?.items ?? [];
-    const applyKey = requestedProfileId ? `req:${requestedProfileId}` : 'startup';
-    if (appliedProfileRef.current === applyKey) return;
-    let profile: MapProfile | null;
-    if (requestedProfileId) {
-      if (!canProfiles || !profilesQuery.data) return;
-      appliedProfileRef.current = applyKey;
-      profile = profiles.find((p) => p.id === requestedProfileId) ?? null;
-      if (!profile) { initialFitDoneRef.current = true; message.warning('پروفایل انتخاب‌شده یافت نشد'); return; }
-    } else {
-      appliedProfileRef.current = applyKey;
-      if (!canProfiles) return;
-      if (profilesQuery.isError) {
-        setBasemapNotice('دریافت پروفایل‌های نقشه ناموفق بود؛ نمایش بدون پس‌زمینه ادامه می‌یابد.');
-        return;
-      }
-      profile = resolveStartupProfile(profiles);
-      if (!profile) return;
-    }
-    const content = parseProfileContent(profile.content);
-    const systemProfile = profiles.find((p) => p.isSystem);
-    const systemContent = !profile.isSystem && systemProfile ? parseProfileContent(systemProfile.content) : undefined;
-    const basemapResolution = resolveProfileBasemap(content, basemaps, systemContent);
-    initialFitDoneRef.current = true;
-    const view = mapRef.current.getView();
-    const center = Array.isArray(content.center) && content.center.length === 2 && content.center.every((n) => typeof n === 'number' && Number.isFinite(n)) ? content.center : null;
-    const extent = Array.isArray(content.extent) && content.extent.length === 4 && content.extent.every((n) => typeof n === 'number' && Number.isFinite(n)) ? (content.extent as number[]) : null;
-    const zoom = finiteNumber(content.zoom) != null ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(content.zoom))) : null;
-    if (center) {
-      view.setCenter(fromLonLat(center));
-      if (zoom != null) view.setZoom(zoom);
-      if (finiteNumber(content.rotation) != null) view.setRotation(Number(content.rotation));
-      // A saved extent is only a fallback for profiles that predate center/zoom (backend-seeded system profiles).
-      if (extent && zoom == null) view.fit(transformExtent(extent, 'EPSG:4326', 'EPSG:3857'), { padding: [40, 40, 40, 40], maxZoom: 16, duration: 0 });
-    } else if (extent) {
-      view.fit(transformExtent(extent, 'EPSG:4326', 'EPSG:3857'), { padding: [40, 40, 40, 40], maxZoom: 16, duration: 0 });
-    } else if (zoom != null) {
-      view.setZoom(zoom);
-    }
-    setBasemapId(basemapResolution.basemapId);
-    setBasemapNotice(basemapResolution.state === 'invalid' ? (basemapResolution.message ?? 'نقشه پایه این پروفایل قابل نمایش نیست') : null);
-    setLayerVisible((prev) => {
-      const next = { ...prev };
-      if (content.visibility && typeof content.visibility === 'object') {
-        // Backend-seeded profiles store visibility keyed by layer id.
-        for (const l of catalog.layers) if (l.id in content.visibility!) next[l.id] = content.visibility![l.id] !== false;
-      } else if (Array.isArray(content.hiddenLayerCodes)) {
-        const hidden = new Set(content.hiddenLayerCodes);
-        for (const l of catalog.layers) next[l.id] = !hidden.has(l.code);
-      }
-      return next;
-    });
-    if (requestedProfileId) message.success(`پروفایل «${profile.name}» روی نقشه اعمال شد`);
-  }, [requestedProfileId, catalog, basemaps, basemapsQuery.isLoading, profilesQuery.isLoading, profilesQuery.data, profilesQuery.isError, canProfiles]);
-
-  // Initial view: fit the loaded features once, unless a profile already decided the view.
-  useEffect(() => {
-    if (initialFitDoneRef.current) return;
-    if (requestedProfileId && appliedProfileRef.current !== `req:${requestedProfileId}`) return;
-    if (canProfiles && profilesQuery.isLoading) return;
-    if (!featuresQuery.isSuccess || !featuresQuery.data || !mapRef.current) return;
-    initialFitDoneRef.current = true;
-    fitAllFeatures(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [featuresQuery.isSuccess, featuresQuery.data, requestedProfileId, canProfiles, profilesQuery.isLoading]);
+  }, []);
+  const mainStyleRef = useRef(mainStyle); mainStyleRef.current = mainStyle;
+  const draftStyleRef = useRef(draftStyle); draftStyleRef.current = draftStyle;
 
-  // ---- Draw interaction ----------------------------------------------------
+  // Basemap layer effect.
   useEffect(() => {
-    const map = mapRef.current;
-    const activeType = bulkMode ? targetLayer?.geometryKind ?? null : drawMode;
-    if (!map || !activeType || !targetLayer || !canCreateNow) return;
-    const draftSource = bulkMode ? draftSourceRef.current : null;
-    const draw = draftSource ? new Draw({ type: activeType, source: draftSource }) : new Draw({ type: activeType });
-    dblClickRef.current?.setActive(false);
-    draw.on('drawend', (evt) => {
-      const geom = evt.feature.getGeometry();
-      if (!geom) return;
-      const geometry = new GeoJSON().writeGeometryObject(geom, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
-      if (bulkMode) {
-        setBulkGeometries((prev) => [...prev, geometry]);
-      } else {
-        setPendingCreate({ layerId: targetLayer.id, geometry });
-        setDrawMode(null);
-      }
-    });
-    map.addInteraction(draw);
-    return () => {
-      map.removeInteraction(draw);
-      dblClickRef.current?.setActive(true);
-    };
-  }, [drawMode, bulkMode, targetLayer, canCreateNow]);
-
-  // ---- Modify interaction (selected feature only, private branch only) -----
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !editGeomMode || !selectedFeatureId || !effectiveBranchId || !canUpdate) return;
-    const feature = featureMapRef.current.get(selectedFeatureId);
-    if (!feature) return;
-    const modify = new Modify({ features: new Collection([feature]) });
-    map.addInteraction(modify);
-    return () => { map.removeInteraction(modify); };
-  }, [editGeomMode, selectedFeatureId, effectiveBranchId, canUpdate, featuresQuery.dataUpdatedAt]);
-
-  // ---- Measurement tool (distance / area, client-side, not persisted) ------------------
-  useEffect(() => {
-    const map = mapRef.current;
-    const source = measureSourceRef.current;
-    if (!map || !source || !measureKind) return;
-    source.clear();
-    setMeasureResult(null);
-    const draw = new Draw({ type: measureKind, source });
-    dblClickRef.current?.setActive(false);
-    draw.on('drawend', (evt) => {
-      const geom = evt.feature.getGeometry();
-      if (!geom) return;
-      let text: string;
-      if (measureKind === 'LineString') {
-        const meters = getLength(geom, { projection: 'EPSG:3857' });
-        text = meters >= 1000 ? `فاصله: ${faNum(Math.round(meters / 10) / 100)} کیلومتر` : `فاصله: ${faNum(Math.round(meters))} متر`;
-      } else {
-        const area = getArea(geom, { projection: 'EPSG:3857' });
-        text = area >= 1_000_000 ? `مساحت: ${faNum(Math.round(area / 10_000) / 100)} کیلومترمربع` : area >= 10_000 ? `مساحت: ${faNum(Math.round(area / 100) / 100)} هکتار` : `مساحت: ${faNum(Math.round(area))} مترمربع`;
-      }
-      setMeasureResult(text);
-      setMeasureKind(null);
-      message.info(text);
-    });
-    map.addInteraction(draw);
-    return () => {
-      map.removeInteraction(draw);
-      dblClickRef.current?.setActive(true);
-    };
-  }, [measureKind]);
-
-  const clearMeasurement = () => {
-    setMeasureKind(null);
-    measureSourceRef.current?.clear();
-    setMeasureResult(null);
-  };
-
-  const startMeasure = (kind: 'LineString' | 'Polygon') => {
-    setRegionDrawMode(false);
-    setDrawMode(null);
-    setEditGeomMode(false);
-    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
-    setToolbarPanel(null);
-    setMeasureKind(kind);
-  };
-
-  // ---- Polygon export: draw a polygon and export every equipment inside it ------------------
-  async function loadRegionPreview(geometry: GeoGeometry) {
-    const token = ++regionPreviewTokenRef.current;
-    setRegionPreviewLoading(true);
-    setRegionPreviewError(null);
-    setRegionPreview(null);
-    try {
-      const result = await api<PolygonExportPreview>('/api/v1/export/polygon/preview', {
-        method: 'POST', body: exportRequestBody(geometry),
-      });
-      if (token === regionPreviewTokenRef.current) setRegionPreview(result);
-    } catch (error) {
-      if (token === regionPreviewTokenRef.current) setRegionPreviewError(apiErrorMessage(error, 'محاسبه تعداد تجهیزات محدوده ناموفق بود'));
-    } finally {
-      if (token === regionPreviewTokenRef.current) setRegionPreviewLoading(false);
+    const map = mapRef.current; const group = basemapGroupRef.current; if (!map || !group) return;
+    const generation = ++basemapGenerationRef.current; basemapHandleRef.current?.dispose(); basemapHandleRef.current = null; group.getLayers().clear(); setBasemapError(false);
+    if (!basemapKey || basemapKey === 'none') return;
+    try { localStorage.setItem('webgis.lastBasemapKey', basemapKey); } catch { /* ignore */ }
+    if (basemapKey.startsWith('public:')) {
+      const preset = PUBLIC_BASEMAP_PRESETS.find((b) => b.key === basemapKey); if (!preset?.url) return;
+      const layer = new TileLayer({ source: new XYZ({ url: preset.url, maxZoom: preset.maxZoom, crossOrigin: preset.key === 'public:osm' || preset.key === 'public:wikimedia' ? 'anonymous' : undefined }), zIndex: 0 });
+      (layer as any).on('tileloaderror', () => { if (basemapGenerationRef.current === generation) setBasemapError(true); });
+      group.getLayers().push(layer);
+    } else if (basemapKey.startsWith('org:')) {
+      const item = orgBasemaps.find((b) => b.id === basemapKey.slice(4)); if (!item) return;
+      const { layer, handle } = createBasemapTileLayer(item, { isCurrent: () => basemapGenerationRef.current === generation, onTileError: () => { if (basemapGenerationRef.current === generation) setBasemapError(true); }, onConflict: () => { void queryClient.invalidateQueries({ queryKey: ['basemaps'], exact: true }); }, onForbidden: () => { void queryClient.invalidateQueries({ queryKey: ['basemaps'], exact: true }); }, onUnauthorized: () => { window.location.replace('/login?reason=session-ended'); }, onTileLoad: () => {} });
+      basemapHandleRef.current = handle; group.getLayers().push(layer);
     }
+    return () => { basemapHandleRef.current?.dispose(); basemapHandleRef.current = null; group.getLayers().clear(); };
+  }, [basemapKey, orgBasemaps, queryClient]);
+  useEffect(() => {
+    if (!basemapKey || basemapKey === 'none' || !hiddenBasemapKeys.includes(basemapKey)) return;
+    setBasemapKey(visibleBasemaps[0]?.key ?? 'none');
+  }, [hiddenBasemapKeys, basemapKey, visibleBasemaps]);
+  useEffect(() => {
+    const map = mapRef.current; if (!map) return;
+    if (!overviewOpen) { if (overviewControlRef.current) { map.removeControl(overviewControlRef.current); overviewControlRef.current = null; } return; }
+    const osm = new TileLayer({ source: new XYZ({ url: PUBLIC_BASEMAP_PRESETS[0].url, crossOrigin: 'anonymous' }) });
+    const control = new OverviewMap({ layers: [osm], collapsed: false, collapsible: false, className: 'ol-overviewmap app-overview' });
+    overviewControlRef.current = control; map.addControl(control);
+    return () => { map.removeControl(control); if (overviewControlRef.current === control) overviewControlRef.current = null; };
+  }, [overviewOpen]);
+
+  // Features -> vectors.
+  useEffect(() => {
+    const source = mainSourceRef.current; if (!source) return; source.clear(); const map = new Map<string, Feature<Geometry>>();
+    for (const f of features) {
+      if (!f.geometry) continue;
+      try {
+        const feature = GEO.readFeature({ type: 'Feature', id: f.id, geometry: f.geometry, properties: { ...(f.properties ?? {}), businessCode: f.properties?.businessCode ?? f.id } } as any, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }) as Feature<Geometry>;
+        feature.setId(f.id); map.set(f.id, feature); source.addFeature(feature);
+      } catch { /* skip malformed geometry */ }
+    }
+    featureMapRef.current = map; mainLayerRef.current?.changed();
+    if (!initialFitDoneRef.current && map.size > 0) { initialFitDoneRef.current = true; fitAllFeatures(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [features]);
+  useEffect(() => { mainLayerRef.current?.changed(); }, [layerPrefs, thematicResult, selectedFeatureId, searchResultIds, searchMode, externalPrefs, externalIds, language]);
+  useEffect(() => {
+    const source = draftSourceRef.current; if (!source) return; source.clear(); const next = new Map<string, Feature<Geometry>>();
+    for (const draft of drafts) {
+      try {
+        const feature = GEO.readFeature({ type: 'Feature', geometry: draft.geometry, properties: { name: draft.name, changeType: draft.changeType, color: DRAFT_COLORS[draft.changeType], symbolAngle: draft.symbolAngle } } as any, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }) as Feature<Geometry>;
+        feature.setId(draft.id); next.set(draft.id, feature); source.addFeature(feature);
+      } catch { /* skip malformed draft */ }
+    }
+    draftFeatureMapRef.current = next; draftLayerRef.current?.changed();
+  }, [drafts]);
+  useEffect(() => {
+    const source = searchSourceRef.current; if (!source) return; source.clear();
+    if (searchResultIds) for (const id of searchResultIds) {
+      const geom = featureMapRef.current.get(id)?.getGeometry(); if (!geom) continue;
+      const center = featureCenter3857(featureMapRef.current.get(id)!); if (!center) continue;
+      const pin = new Feature({ geometry: new Point(center) }); pin.setId(`search-${id}`); source.addFeature(pin);
+    }
+    searchLayerRef.current?.setVisible(searchDisplay === 'items'); searchClusterLayerRef.current?.setVisible(searchDisplay === 'clusters');
+  }, [searchResultIds, searchDisplay, features]);
+  useEffect(() => { searchLayerRef.current?.setVisible(searchDisplay === 'items'); searchClusterLayerRef.current?.setVisible(searchDisplay === 'clusters'); }, [searchDisplay]);
+
+  // Monitoring sources + visibility.
+  useEffect(() => {
+    const defectSource = defectSourceRef.current, incidentSource = incidentSourceRef.current, baseSource = visitBaseSourceRef.current, polygonSource = visitPolygonSourceRef.current, gps = gpsSourceRef.current;
+    if (!defectSource || !incidentSource || !baseSource || !polygonSource || !gps) return;
+    defectSource.clear(); for (const d of visibleDefects) { const f = new Feature({ geometry: new Point(fromLonLat([d.lon, d.lat])), monitorKind: 'defect', monitorId: d.id, severity: d.severity, label: d.code, weight: d.severity === 'critical' ? 1 : d.severity === 'major' ? 0.65 : 0.35 }); f.setId(`defect-${d.id}`); defectSource.addFeature(f); }
+    incidentSource.clear(); for (const i of monitoring.incidents) { const f = new Feature({ geometry: new Point(fromLonLat([i.lon, i.lat])), monitorKind: 'incident', monitorId: i.id, severity: i.severity, label: i.code }); f.setId(`incident-${i.id}`); incidentSource.addFeature(f); }
+    baseSource.clear(); for (const b of monitoring.visitBases) { const f = new Feature({ geometry: new Point(fromLonLat([b.lon, b.lat])), monitorKind: 'visitBase', monitorId: b.id, label: `${language === 'en' ? b.titleEn : b.title} · ${b.progress}%` }); f.setId(`base-${b.id}`); baseSource.addFeature(f); }
+    polygonSource.clear(); if (monitoring.visitPolygon) { try { polygonSource.addFeature(GEO.readFeature({ type: 'Feature', geometry: monitoring.visitPolygon, properties: {} } as any, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }) as Feature<Geometry>); } catch { /* ignore */ } }
+    gps.clear(); if (monitoring.gpsRoute.length > 1) gps.addFeature(new Feature({ geometry: new LineString(monitoring.gpsRoute.map((p) => fromLonLat(p))) }));
+  }, [monitoring, visibleDefects, language]);
+  useEffect(() => {
+    defectLayerRef.current?.setVisible(monitorDisplay.showDefects && monitorDisplay.defectMode === 'list'); defectClusterLayerRef.current?.setVisible(monitorDisplay.showDefects && monitorDisplay.defectMode === 'cluster'); defectHeatLayerRef.current?.setVisible(monitorDisplay.showDefects && monitorDisplay.defectMode === 'heat');
+    incidentLayerRef.current?.setVisible(monitorDisplay.showIncidents && monitorDisplay.incidentMode === 'items'); incidentClusterLayerRef.current?.setVisible(monitorDisplay.showIncidents && monitorDisplay.incidentMode === 'cluster');
+    visitBaseLayerRef.current?.setVisible(monitorDisplay.showVisitBases); visitPolygonLayerRef.current?.setVisible(monitorDisplay.showVisitPolygon && !!monitoring.visitPolygon); gpsLayerRef.current?.setVisible(monitorDisplay.showGps && monitoring.gpsRoute.length > 1);
+  }, [monitorDisplay, monitoring.visitPolygon, monitoring.gpsRoute]);
+
+  // Local persistence effects.
+  useEffect(() => { writeLocal('webgis.layerPrefs', layerPrefs); }, [layerPrefs]);
+  useEffect(() => { writeLocal('webgis.externalPrefs', externalPrefs); }, [externalPrefs]);
+  useEffect(() => { writeLocal('webgis.removedExternalIds', removedExternalIds); }, [removedExternalIds]);
+  useEffect(() => { writeLocal('webgis.hiddenBasemaps', hiddenBasemapKeys); }, [hiddenBasemapKeys]);
+  useEffect(() => { writeLocal('webgis.entry.drafts', drafts); }, [drafts]);
+  useEffect(() => { writeLocal('webgis.entry.scaleLock', scaleLock); }, [scaleLock]);
+  useEffect(() => { writeLocal('webgis.monitoring', monitoring); }, [monitoring]);
+  useEffect(() => { setSelectedDraftIds((prev) => { const filtered = prev.filter((id) => drafts.some((d) => d.id === id)); return filtered.length === prev.length ? prev : filtered; }); }, [drafts]);
+  useEffect(() => { if (selectedFeatureId && featuresQuery.isSuccess && !featuresQuery.isFetching && !features.some((f) => f.id === selectedFeatureId)) { setSelectedFeatureId(null); setIdentify(null); } }, [features, featuresQuery.isFetching, featuresQuery.isSuccess, selectedFeatureId]);
+  useEffect(() => {
+    if (searchableLayers.length === 0) return;
+    setConditions((prev) => prev.map((c) => c.layerId && searchableLayers.some((l) => l.id === c.layerId) ? c : { ...c, layerId: searchableLayers[0].id, fieldKey: 'businessCode', operator: 'contains', value: '' }));
+    setStyleLayerId((prev) => prev && layerById.has(prev) ? prev : searchableLayers[0]?.id ?? null);
+    setTargetLayerId((prev) => prev && layerById.has(prev) ? prev : searchableLayers[0]?.id ?? null);
+  }, [searchableLayers, layerById]);
+
+  function fitAllFeatures(): boolean {
+    const map = mapRef.current; if (!map) return false; let combined: number[] | null = null;
+    for (const f of featureMapRef.current.values()) {
+      if (styleRef.current.searchMode === 'filter' && styleRef.current.searchResultIds && !styleRef.current.searchResultIds.includes(String(f.getId()))) continue;
+      const g = f.getGeometry(); if (!g) continue; combined = combined ? extendExtent(combined, g.getExtent()) : g.getExtent().slice();
+    }
+    if (!combined) return false; map.getView().fit(combined, { padding: [90, 90, 90, 90], maxZoom: 16, duration: 0 }); return true;
   }
-
-  const startRegionExportDraw = () => {
-    setToolbarPanel(null);
-    clearMeasurement();
-    setDrawMode(null);
-    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
-    setEditGeomMode(false);
-    setRegionModalOpen(false);
-    setRegionGeometry(null);
-    setRegionAreaM2(null);
-    setRegionPreview(null);
-    setRegionPreviewError(null);
-    regionPreviewTokenRef.current++;
-    regionSourceRef.current?.clear();
-    setRegionDrawMode(true);
+  function fitFeatureIds(ids: string[], maxZoom = 16, duration = 350): boolean {
+    const map = mapRef.current; if (!map) return false; let combined: number[] | null = null;
+    for (const id of ids) { const e = featureMapRef.current.get(id)?.getGeometry()?.getExtent(); if (e) combined = combined ? extendExtent(combined, e) : e.slice(); }
+    if (!combined) return false; map.getView().fit(combined, { padding: [100, 100, 100, 100], maxZoom, duration }); return true;
+  }
+  const clearTempGraphics = () => {
+    tempSourceRef.current?.clear(); setMeasureMode(null); setMeasureText(null); setRectZoomActive(false);
+    searchSourceRef.current?.clear(); setSearchResultIds(null); setSearchSummary(null); setSearchError(null); setSearchDisplay('items');
+    if (bottomTab === 'results') setBottomTab(null);
+  };
+  const goHistory = (direction: -1 | 1) => {
+    const result = stepViewHistory(historyRef.current, direction); if (!result.view) return; setHistory(result.history);
+    mapRef.current?.getView().animate({ center: fromLonLat(result.view.center), zoom: result.view.zoom, rotation: result.view.rotation, duration: 260 });
   };
 
-  const clearRegionExport = () => {
-    regionPreviewTokenRef.current++;
-    setRegionDrawMode(false);
-    setRegionModalOpen(false);
-    setRegionGeometry(null);
-    setRegionAreaM2(null);
-    setRegionPreview(null);
-    setRegionPreviewError(null);
-    regionSourceRef.current?.clear();
-  };
-
-  const downloadNetworkExport = async () => {
-    setNetworkExporting(true);
-    try {
-      const filename = await downloadApiFile(`/api/v1/export/network?format=${encodeURIComponent(exportFormat)}`, {
-        fallbackFilename: exportFilename('network', exportFormat),
-      });
-      message.success(`فایل خروجی «${filename}» آماده شد`);
-    } catch (error) { showApiError(error); } finally { setNetworkExporting(false); }
-  };
-
-  const downloadRegionExport = async () => {
-    if (!regionGeometry || regionExporting) return;
-    setRegionExporting(true);
-    try {
-      const filename = await downloadApiFile(`/api/v1/export/polygon?format=${encodeURIComponent(exportFormat)}`, {
-        method: 'POST', body: exportRequestBody(regionGeometry), fallbackFilename: exportFilename('network_selection', exportFormat),
-      });
-      message.success(`فایل خروجی «${filename}» آماده شد`);
-    } catch (error) { showApiError(error); } finally { setRegionExporting(false); }
-  };
-
-  // ---- Region (polygon) export draw interaction ------------------------------
+  // Spatial entry draw interaction.
   useEffect(() => {
-    const map = mapRef.current;
-    const source = regionSourceRef.current;
-    if (!map || !source || !regionDrawMode) return;
-    const draw = new Draw({ type: 'Polygon', source });
-    dblClickRef.current?.setActive(false);
+    const map = mapRef.current, draftSource = draftSourceRef.current, vectorSource = mainSourceRef.current;
+    if (!map || !draftSource || !vectorSource || bottomTab !== 'entry' || entryTool === 'select' || entryTool === 'editVertex' || entryTool === 'move' || scaleLockedNow) return;
+    let drawType: any = entryTool; let geometryFunction: any;
+    if (entryTool === 'Rectangle') { drawType = 'Circle'; geometryFunction = createBox(); } else if (entryTool === 'Circle') drawType = 'Circle'; else if (entryTool === 'PointOnLine') drawType = 'Point';
+    const draw = new Draw({ type: drawType, geometryFunction }); dblClickRef.current?.setActive(false);
+    const snaps: Snap[] = []; if (snapEnabled) { const s1 = new Snap({ source: vectorSource, pixelTolerance: 12 }); map.addInteraction(s1); snaps.push(s1); const s2 = new Snap({ source: draftSource, pixelTolerance: 12 }); map.addInteraction(s2); snaps.push(s2); }
     draw.on('drawend', (evt) => {
-      const geom = evt.feature.getGeometry();
-      if (!geom) return;
-      const geometry = new GeoJSON().writeGeometryObject(geom, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
-      setRegionGeometry(geometry);
-      setRegionAreaM2(getArea(geom, { projection: 'EPSG:3857' }));
-      setRegionDrawMode(false);
-      setRegionModalOpen(true);
-      void loadRegionPreview(geometry);
+      if (evt.feature.getGeometry() instanceof Circle && entryTool === 'Circle') evt.feature.setGeometry(fromCircle(evt.feature.getGeometry() as Circle, 64));
+      const geometry = evt.feature.getGeometry(); if (!geometry) return;
+      if (entryTool === 'PointOnLine' && geometry.getType() === 'Point') {
+        const coordinate = (geometry as Point).getCoordinates(); let best: number[] | null = null; let bestPx = Infinity; const pixel = map.getPixelFromCoordinate(coordinate);
+        if (pixel) vectorSource.getFeatures().forEach((f) => {
+          const g = f.getGeometry(); if (!g || !(g.getType() === 'LineString' || g.getType() === 'MultiLineString' || g.getType() === 'Polygon' || g.getType() === 'MultiPolygon')) return;
+          const closest = (g as any).getClosestPoint?.(coordinate) as number[] | undefined; if (!closest) return; const p = map.getPixelFromCoordinate(closest); if (!p) return;
+          const d = Math.hypot(p[0] - pixel[0], p[1] - pixel[1]); if (d < bestPx) { bestPx = d; best = closest; }
+        });
+        if (best && bestPx <= 18) (geometry as Point).setCoordinates(best);
+      }
+      let geo = GEO.writeGeometryObject(geometry, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
+      if (orthoMode !== 'free' && (entryTool === 'LineString' || entryTool === 'Polygon')) geo = constrainOrtho(geo, orthoMode);
+      const labels: Record<string, string> = { Point: t('map.entry.point'), LineString: t('map.entry.line'), Polygon: t('map.entry.polygon'), Rectangle: t('map.entry.rectangle'), Circle: t('map.entry.circle'), PointOnLine: t('map.entry.pointOnLine') };
+      commitDrafts((current) => [...current, { id: newId('draft'), name: `${labels[entryTool] ?? entryTool} ${language === 'en' ? current.length + 1 : (current.length + 1).toLocaleString('fa-IR')}`, geometry: geo, changeType: 'new', color: DRAFT_COLORS.new, symbolAngle: 0, sourceLayerId: targetLayerId, createdAt: Date.now() }]);
     });
     map.addInteraction(draw);
-    return () => {
-      map.removeInteraction(draw);
-      dblClickRef.current?.setActive(true);
-    };
-  }, [regionDrawMode]);
+    return () => { map.removeInteraction(draw); snaps.forEach((s) => map.removeInteraction(s)); dblClickRef.current?.setActive(true); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryTool, bottomTab, orthoMode, snapEnabled, scaleLockedNow]);
 
-  // ---- Snapping (vertices + edges of current published/local features) -----------------
+  // Modify / Translate selected drafts.
   useEffect(() => {
-    const map = mapRef.current;
-    const source = vectorSourceRef.current;
-    if (!map || !source || !snapEnabled || (!drawMode && !editGeomMode && !bulkMode && !measureKind && !regionDrawMode)) return;
-    const snap = new Snap({ source, pixelTolerance: 12, vertex: true, edge: true });
-    map.addInteraction(snap);
-    return () => { map.removeInteraction(snap); };
-  }, [snapEnabled, drawMode, editGeomMode, bulkMode, measureKind, regionDrawMode]);
-
-  // ---- Mutations -----------------------------------------------------------
-  const refreshData = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['features'] }),
-      queryClient.invalidateQueries({ queryKey: ['catalog'] }),
-      queryClient.invalidateQueries({ queryKey: ['me'] }),
-      queryClient.invalidateQueries({ queryKey: ['branches'] }),
-    ]);
-  };
-
-  const openLayerTable = (requestedLayerId?: string | null) => {
-    const targetId = requestedLayerId ?? selectedLayer?.id ?? targetLayer?.id ?? layers[0]?.id ?? null;
-    if (!targetId || !layerById.has(targetId)) { message.warning('لایه‌ای برای نمایش جدولی موجود نیست'); return; }
-    setLayerTableId(targetId);
-    setLayerTableSearch('');
-    setLayerTableOpen(true);
-  };
-
-  const toggleMapSidebar = (next?: boolean) => {
-    const value = next ?? !mapSidebarOpen;
-    setMapSidebarOpen(value);
-    try { localStorage.setItem('webgis.map.sidebar.open', value ? '1' : '0'); } catch { /* storage unavailable */ }
-  };
-
-  const openStyleEditor = (layer: LayerDef) => {
-    setStyleDraft(styleWithDefaults(layer.style));
-    setStyleEditorId(layer.id);
-  };
-
-  const saveLayerStyle = async () => {
-    if (!styleEditorLayer || styleSaving) return;
-    setStyleSaving(true);
-    try {
-      await api(`/api/v1/admin/layers/${styleEditorLayer.id}/style`, {
-        method: 'PUT',
-        body: {
-          color: styleDraft.color, strokeColor: styleDraft.strokeColor, fillColor: styleDraft.fillColor,
-          strokeWidth: styleDraft.strokeWidth, fillOpacity: styleDraft.fillOpacity, radius: styleDraft.radius,
-          markerShape: styleDraft.markerShape, lineDash: styleDraft.lineDash,
-          markerImage: styleDraft.markerImage, hatchPattern: styleDraft.hatchPattern, hatchColor: styleDraft.hatchColor,
-          hatchOpacity: styleDraft.hatchOpacity, hatchSpacing: styleDraft.hatchSpacing,
-        },
-      });
-      message.success(`سیمبولوژی لایه «${styleEditorLayer.title}» ذخیره شد`);
-      setStyleEditorId(null);
-      await queryClient.invalidateQueries({ queryKey: ['catalog'] });
-    } catch (error) { showApiError(error); } finally { setStyleSaving(false); }
-  };
-
-  const handleMarkerFile = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    if (file.type !== 'image/png') { message.warning('فقط فایل PNG مجاز است'); return; }
-    if (file.size > 512 * 1024) { message.warning('حجم فایل PNG باید حداکثر ۵۱۲ کیلوبایت باشد'); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result.startsWith('data:image/png;base64,')) { message.warning('فایل انتخاب‌شده PNG معتبر نیست'); return; }
-      const image = new window.Image();
-      image.onload = () => {
-        if (image.width > 1024 || image.height > 1024) { message.warning('ابعاد تصویر PNG باید حداکثر ۱۰۲۴×۱۰۲۴ باشد'); return; }
-        setStyleDraft((prev) => ({ ...prev, markerImage: result }));
-      };
-      image.onerror = () => message.warning('فایل انتخاب‌شده PNG معتبر نیست');
-      image.src = result;
+    const map = mapRef.current; if (!map || bottomTab !== 'entry' || scaleLockedNow || selectedDraftIds.length === 0 || (entryTool !== 'editVertex' && entryTool !== 'move')) return;
+    const selected = selectedDraftIds.map((id) => draftFeatureMapRef.current.get(id)).filter((f): f is Feature<Geometry> => !!f); if (selected.length === 0) return;
+    const applyChanges = (featuresChanged: Feature<Geometry>[]) => {
+      const byId = new Map(featuresChanged.map((f) => [String(f.getId()), f]));
+      commitDrafts((current) => current.map((d) => { const g = byId.get(d.id)?.getGeometry(); if (!g) return d; return { ...d, geometry: GEO.writeGeometryObject(g, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry, changeType: 'edited', color: DRAFT_COLORS.edited }; }));
     };
-    reader.onerror = () => message.error('خواندن فایل ناموفق بود');
-    reader.readAsDataURL(file);
-  };
+    if (entryTool === 'editVertex') { const modify = new Modify({ features: new Collection(selected), pixelTolerance: 10 }); modify.on('modifyend', (evt) => applyChanges(evt.features.getArray() as Feature<Geometry>[])); map.addInteraction(modify); return () => { map.removeInteraction(modify); }; }
+    const translate = new Translate({ features: new Collection(selected), hitTolerance: 8 }); translate.on('translateend', (evt) => applyChanges(evt.features.getArray() as Feature<Geometry>[])); map.addInteraction(translate); return () => { map.removeInteraction(translate); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryTool, selectedDraftIds.join('|'), bottomTab, scaleLockedNow]);
 
-  const startDockResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    dockResizeRef.current = { startY: event.clientY, startHeight: layerTableHeight };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  };
-
-  const moveDockResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    const state = dockResizeRef.current;
-    if (!state) return;
-    const main = mapMainRef.current;
-    const toolbar = main?.querySelector('.map-toolbar') as HTMLElement | null;
-    const available = main ? main.clientHeight - (toolbar?.offsetHeight ?? 52) - 60 : window.innerHeight - 160;
-    const minHeight = 170;
-    const maxHeight = Math.max(minHeight, available);
-    const next = Math.min(maxHeight, Math.max(minHeight, state.startHeight + (state.startY - event.clientY)));
-    setLayerTableHeight(next);
-  };
-
-  const endDockResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dockResizeRef.current) return;
-    dockResizeRef.current = null;
-    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
-  };
-
-  const resetDockHeight = () => {
-    setLayerTableHeight(420);
-  };
-
-  const dockHeight = layerTableHeight;
-  const layerTableScrollY = Math.max(90, Math.round(dockHeight - 190));
-
-  const selectBranch = (id: string | null) => {
-    setBranchId(id);
-    setSelectedFeatureId(null);
-    setDrawMode(null);
-    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
-    setEditGeomMode(false);
-    setPendingCreate(null);
-    setAttrEditor(null);
-    setPlan(null);
-    setReconcile(null);
-    setVersionOpen(false);
-    setVersionError(null);
-    setPostResult(null);
-  };
-
-  const startBulk = () => {
-    if (!activeBranch) { message.warning('برای درج گروهی ابتدا یک نسخه خصوصی انتخاب یا ایجاد کنید'); setSidebarTab('branches'); return; }
-    if (areas.length === 0) { message.warning('هیچ اموری به حساب شما تخصیص نیافته است؛ برای تخصیص امور با مدیر سامانه تماس بگیرید'); return; }
-    if (!targetLayer) { message.warning('ابتدا لایه مقصد را از فهرست لایه‌ها انتخاب کنید'); return; }
-    if (!canCreateNow) return;
-    clearMeasurement();
-    setRegionDrawMode(false);
-    setDrawMode(null);
-    setEditGeomMode(false);
-    setPendingCreate(null);
-    setAttrEditor(null);
-    setSidebarTab('layers');
-    draftSourceRef.current?.clear();
-    setBulkGeometries([]);
-    setBulkMode(true);
-  };
-
-  const cancelBulk = () => {
-    setBulkMode(false);
-    setBulkModalOpen(false);
-    draftSourceRef.current?.clear();
-    setBulkGeometries([]);
-  };
-
-  const submitBulk = async (values: { businessCode: string; attrs: Record<string, any>; templateId?: string; areaId?: string }) => {
-    if (!activeBranch || !targetLayer || bulkGeometries.length === 0) return;
-    const prefix = values.businessCode.trim();
-    if (prefix.length + 4 > 120) { message.warning('پیشوند کد شناسایی طولانی است؛ حداکثر ۱۱۶ نویسه مجاز است'); return; }
-    setMutationBusy(true);
-    try {
-      const items = bulkGeometries.map((geometry, index) => ({
-        businessCode: `${prefix}-${String(index + 1).padStart(3, '0')}`, attrs: values.attrs, geometry,
-      }));
-      await api('/api/v1/features/batch', {
-        method: 'POST',
-        body: { branchId: activeBranch.id, typeId: targetLayer.typeId, layerId: targetLayer.id, templateId: values.templateId, areaId: values.areaId, items },
-      });
-      const template = templates.find((t) => t.id === values.templateId);
-      const childCount = (template?.composite?.components?.length ?? 0) * items.length;
-      message.success(childCount > 0
-        ? `${faNum(items.length)} عارضه و ${faNum(childCount)} تجهیز قالب به‌صورت گروهی در نسخه خصوصی ثبت شد`
-        : `${faNum(items.length)} عارضه به‌صورت گروهی در نسخه خصوصی ثبت شد`);
-      setBulkModalOpen(false);
-      setBulkMode(false);
-      draftSourceRef.current?.clear();
-      setBulkGeometries([]);
-      await refreshData();
-    } catch (error) { showApiError(error); } finally { setMutationBusy(false); }
-  };
-
-  const openCaptureTemplate = () => {
-    if (!canCreate || !canEditPrivate || !canUseTemplates) { message.warning('دسترسی لازم برای ثبت قالب ترکیبی را ندارید'); return; }
-    if (!activeBranch) {
-      message.warning('برای ثبت قالب ترکیبی ابتدا یک نسخه خصوصی فعال ایجاد یا انتخاب کنید');
-      setSidebarTab('branches');
-      return;
-    }
-    captureForm.resetFields();
-    setCaptureOpen(true);
-  };
-
-  const submitCaptureTemplate = async () => {
-    if (!activeBranch) return;
-    let values: { name?: string; description?: string; parentFeatureId?: string; childFeatureIds?: string[] };
-    try { values = await captureForm.validateFields(); } catch { return; }
-    const parentId = String(values.parentFeatureId ?? '');
-    const childIds = (values.childFeatureIds ?? []).filter((id) => id !== parentId);
-    if (!parentId) { message.warning('تجهیز والد را انتخاب کنید'); return; }
-    if (childIds.length === 0) { message.warning('حداقل یک تجهیز فرزند (به‌جز والد) انتخاب کنید'); return; }
-    setCaptureBusy(true);
-    try {
-      const result = await api<FeatureTemplate>('/api/v1/templates/from-branch', {
-        method: 'POST',
-        body: {
-          branchId: activeBranch.id, parentFeatureId: parentId, childFeatureIds: childIds,
-          name: String(values.name ?? '').trim(), description: String(values.description ?? '').trim(),
-        },
-      });
-      const count = result.composite?.components?.length ?? childIds.length;
-      message.success(`قالب ترکیبی «${result.name}» با ${faNum(count)} تجهیز همراه ثبت شد`);
-      setCaptureOpen(false);
-      captureForm.resetFields();
-      await queryClient.invalidateQueries({ queryKey: ['templates'] });
-    } catch (error) { showApiError(error); } finally { setCaptureBusy(false); }
-  };
-
-  const toggleLayer = (layerId: string, checked: boolean) => {
-    setLayerVisible((prev) => ({ ...prev, [layerId]: checked }));
-  };
-
-  const descendantLayerIds = (groupId: string): string[] => {
-    const result = new Set<string>();
-    const stack = [groupId];
-    const visited = new Set<string>();
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      if (visited.has(current)) continue;
-      visited.add(current);
-      for (const group of layerGroups) if (group.parentGroupId === current) stack.push(group.id);
-      for (const layer of layers) if (layer.groupId === current) result.add(layer.id);
-    }
-    return [...result];
-  };
-
-  const toggleGroupVisibility = (groupId: string, checked: boolean) => {
-    const ids = descendantLayerIds(groupId);
-    setLayerVisible((prev) => {
-      const next = { ...prev };
-      for (const id of ids) next[id] = checked;
-      return next;
-    });
-  };
-
-  const toggleArea = (areaId: string, checked: boolean) => {
-    setAreaVisible((prev) => ({ ...prev, [areaId]: checked }));
-    if (!checked) {
-      if (selectedFeature?.properties.areaId === areaId) {
-        setSelectedFeatureId(null);
-        setEditGeomMode(false);
-        setAttrEditor(null);
-      }
-      if (attrEditor?.properties.areaId === areaId) setAttrEditor(null);
-      if (infoFeature?.properties.areaId === areaId) setInfoFeatureId(null);
-    }
-  };
-
-  const toggleInfoMode = () => {
-    const next = !infoMode;
-    setInfoMode(next);
-    if (next) {
-      setRegionDrawMode(false);
-      setDrawMode(null);
-      setEditGeomMode(false);
-      setBulkMode(false);
-      setBulkModalOpen(false);
-      draftSourceRef.current?.clear();
-      setBulkGeometries([]);
-      if (measureKind) clearMeasurement();
-    }
-  };
-
-  const toggleDraw = () => {
-    if (!activeBranch) { message.warning('برای افزودن عارضه ابتدا یک نسخه خصوصی انتخاب یا ایجاد کنید'); setSidebarTab('branches'); return; }
-    if (!targetLayer) { message.warning('ابتدا لایه مقصد را از فهرست لایه‌ها انتخاب کنید'); return; }
-    if (!canCreateNow) return;
-    clearMeasurement();
-    setRegionDrawMode(false);
-    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
-    setEditGeomMode(false);
-    setDrawMode((prev) => (prev ? null : targetLayer.geometryKind));
-  };
-
-  const startGeometryEdit = () => {
-    if (!selectedFeature) return;
-    if (!activeBranch) { message.warning('برای ویرایش هندسه ابتدا یک نسخه خصوصی انتخاب کنید'); return; }
-    if (!selectedType?.schema) { message.warning('طرح‌واره این نوع عارضه تعریف نشده است؛ ویرایش ممکن نیست'); return; }
-    clearMeasurement();
-    setRegionDrawMode(false);
-    setBulkMode(false); setBulkModalOpen(false); draftSourceRef.current?.clear(); setBulkGeometries([]);
-    setDrawMode(null);
-    setEditGeomMode(true);
-  };
-
-  const cancelGeometryEdit = () => {
-    setEditGeomMode(false);
-    void queryClient.invalidateQueries({ queryKey: ['features'] });
-  };
-
-  const submitCreate = async (values: { businessCode: string; attrs: Record<string, any>; templateId?: string; areaId?: string }) => {
-    if (!pendingCreate || !activeBranch) return;
-    const layer = layerById.get(pendingCreate.layerId);
-    if (!layer) { message.error('لایه انتخاب‌شده یافت نشد'); setPendingCreate(null); return; }
-    setMutationBusy(true);
-    try {
-      const response = await api<any>('/api/v1/features', {
-        method: 'POST',
-        body: { branchId: activeBranch.id, typeId: layer.typeId, layerId: layer.id, areaId: values.areaId, businessCode: values.businessCode, attrs: values.attrs, geometry: pendingCreate.geometry, templateId: values.templateId },
-      });
-      const saved = response?.feature ?? response;
-      const template = templates.find((t) => t.id === values.templateId);
-      const childCount = template?.composite?.components?.length ?? 0;
-      message.success(childCount > 0
-        ? `عارضه جدید و ${faNum(childCount)} تجهیز قالب در نسخه خصوصی ثبت شد`
-        : 'عارضه جدید در نسخه خصوصی ثبت شد');
-      setPendingCreate(null);
-      await refreshData();
-      // Select the new feature only after the refreshed list has arrived.
-      if (saved?.id) setSelectedFeatureId(String(saved.id));
-    } catch (error) { showApiError(error); } finally { setMutationBusy(false); }
-  };
-
-  const submitAttrEdit = async (values: { businessCode: string; attrs: Record<string, any>; areaId?: string }) => {
-    if (!attrEditor || !activeBranch) return;
-    setMutationBusy(true);
-    try {
-      await api(`/api/v1/features/${attrEditor.properties.id}`, {
-        method: 'PUT',
-        body: { branchId: activeBranch.id, businessCode: values.businessCode, attrs: values.attrs, geometry: attrEditor.geometry, areaId: values.areaId ?? attrEditor.properties.areaId },
-      });
-      message.success('مشخصات عارضه ویرایش شد');
-      setAttrEditor(null);
-      await refreshData();
-    } catch (error) { showApiError(error); } finally { setMutationBusy(false); }
-  };
-
-  const saveGeometry = async () => {
-    if (!selectedFeature || !activeBranch) return;
-    const olFeature = featureMapRef.current.get(selectedFeature.id);
-    const geom = olFeature?.getGeometry();
-    if (!geom) { message.error('هندسه عارضه در دسترس نیست'); return; }
-    const geometry = new GeoJSON().writeGeometryObject(geom, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
-    setMutationBusy(true);
-    try {
-      await api(`/api/v1/features/${selectedFeature.properties.id}`, {
-        method: 'PUT',
-        body: { branchId: activeBranch.id, businessCode: selectedFeature.properties.businessCode, attrs: selectedFeature.properties.attrs ?? {}, geometry },
-      });
-      message.success('هندسه عارضه ویرایش شد');
-      setEditGeomMode(false);
-      await refreshData();
-    } catch (error) { showApiError(error); } finally { setMutationBusy(false); }
-  };
-
-  const deleteFeature = async () => {
-    if (!selectedFeature || !activeBranch) return;
-    setMutationBusy(true);
-    try {
-      await api(`/api/v1/features/${selectedFeature.properties.id}${buildQuery({ branchId: activeBranch.id })}`, { method: 'DELETE' });
-      message.success('عارضه حذف شد');
-      setSelectedFeatureId(null);
-      setAttrEditor(null);
-      setEditGeomMode(false);
-      await refreshData();
-    } catch (error) { showApiError(error); } finally { setMutationBusy(false); }
-  };
-
-  // ---- Private branches ----------------------------------------------------
-  const createBranch = async (values: { name: string }) => {
-    setBranchBusy(true);
-    try {
-      const response = await api<any>('/api/v1/versions/branches', { method: 'POST', body: { name: values.name.trim() } });
-      const created: Branch | undefined = response?.branch ?? response;
-      message.success('نسخه خصوصی جدید ایجاد شد');
-      setNewBranchOpen(false);
-      newBranchForm.resetFields();
-      await queryClient.invalidateQueries({ queryKey: ['branches'] });
-      await queryClient.refetchQueries({ queryKey: ['branches'], type: 'active' });
-      if (created?.id) { selectBranch(created.id); setSidebarTab('layers'); }
-    } catch (error) { showApiError(error); } finally { setBranchBusy(false); }
-  };
-
-  const removeBranch = async (branch: Branch) => {
-    setDeletingBranchId(branch.id);
-    try {
-      await api(`/api/v1/versions/branches/${branch.id}`, { method: 'DELETE' });
-      message.success(`نسخه خصوصی «${branch.name}» حذف شد`);
-      if (branchId === branch.id) selectBranch(null);
-      await refreshData();
-    } catch (error) { showApiError(error); } finally { setDeletingBranchId(null); }
-  };
-
-  // ---- Reconcile / Post workflow --------------------------------------------
-  const resetVersionDialog = () => {
-    setVersionOpen(false); setVersionError(null); setReconcile(null); setResolutions({}); setPostResult(null); setPostedBranchName('');
-  };
-
-  const runReconcile = async (branch: Branch) => {
-    setVersionBusy('reconcile');
-    setVersionError(null);
-    setReconcile(null);
-    setPlan(null);
-    setPostResult(null);
-    try {
-      const result = await api<ReconcileResult>(`/api/v1/versions/branches/${branch.id}/reconcile`, { method: 'POST', body: {} });
-      const conflicts = result?.conflicts ?? [];
-      if (conflicts.length > 0) {
-        setReconcile({ planId: result.planId ?? null, targetRevision: result.targetRevision, conflicts });
-        setResolutions({});
+  // Measurement draw.
+  useEffect(() => {
+    const map = mapRef.current, source = tempSourceRef.current; if (!map || !source || !measureMode) return;
+    const draw = new Draw({ type: measureMode === 'distance' ? 'LineString' : 'Point', source }); dblClickRef.current?.setActive(false);
+    draw.on('drawend', (evt) => {
+      const geom = evt.feature.getGeometry(); if (!geom) return;
+      if (measureMode === 'distance') {
+        const meters = getLength(geom as LineString, { projection: 'EPSG:3857' });
+        const text = language === 'en' ? `Distance: ${meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`}` : `Ùاصله: ${meters >= 1000 ? `${(meters / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 2 })} کیلومتر` : `${Math.round(meters).toLocaleString('fa-IR')} متر`}`;
+        setMeasureText(text); message.info(text);
       } else {
-        setPlan({ branchId: branch.id, branchName: branch.name, planId: result?.planId ?? null, targetRevision: result?.targetRevision });
+        const [lon, lat] = toLonLat((geom as Point).getCoordinates()); const coord = (geom as Point).getCoordinates();
+        const label = new Feature({ geometry: new Point(coord), name: `${lat.toFixed(5)}, ${lon.toFixed(5)}` }); label.set('measurePoint', true);
+        const text = language === 'en' ? `Location: ${lat.toFixed(6)}, ${lon.toFixed(6)}` : `مکان: ${lat.toFixed(6)} , ${lon.toFixed(6)}`; setMeasureText(text); message.info(text);
       }
-      void queryClient.invalidateQueries({ queryKey: ['branches'] });
-    } catch (error) {
-      showApiError(error);
-      setVersionError(apiErrorMessage(error, 'همگام‌سازی نسخه خصوصی ناموفق بود'));
-    } finally { setVersionBusy(null); }
-  };
+      setMeasureMode(null);
+    });
+    map.addInteraction(draw); return () => { map.removeInteraction(draw); dblClickRef.current?.setActive(true); };
+  }, [measureMode, language]);
 
-  const openReconcile = (branch: Branch) => {
-    setVersionOpen(true); setVersionError(null); setReconcile(null); setResolutions({}); setPlan(null); setPostResult(null);
-    void runReconcile(branch);
-  };
+  // Rectangle zoom.
+  useEffect(() => {
+    const map = mapRef.current; if (!map || !rectZoomActive) return;
+    const drag = new DragZoom({ out: false, duration: 250, className: 'ol-dragzoom app-dragzoom' }); map.addInteraction(drag);
+    const finish = () => setRectZoomActive(false); drag.on('boxend', finish);
+    return () => { drag.un('boxend', finish); try { map.removeInteraction(drag); } catch { /* already removed */ } };
+  }, [rectZoomActive]);
 
-  const openPost = (branch: Branch) => {
-    setVersionOpen(true); setVersionError(null); setReconcile(null); setResolutions({}); setPostResult(null);
-    if (plan && plan.branchId === branch.id) return;
-    if (branch.reconcilePlanId && branch.reconcileTargetRevision !== null && branch.reconcileTargetRevision !== undefined) {
-      setPlan({ branchId: branch.id, branchName: branch.name, planId: branch.reconcilePlanId, targetRevision: branch.reconcileTargetRevision });
-      return;
-    }
-    void runReconcile(branch);
-  };
-
-  const conflictKey = (c: Conflict, index: number) => (c.objectId ? String(c.objectId) : `conflict-${index}`);
-
-  const resolveConflicts = async () => {
-    if (!reconcile || !activeBranch) return;
-    const pending = reconcile.conflicts.filter((c, i) => !resolutions[conflictKey(c, i)]);
-    if (pending.length > 0) { message.warning('برای همه تعارض‌ها یکی از دو گزینه محلی یا سرور را انتخاب کنید'); return; }
-    setVersionBusy('resolve');
-    setVersionError(null);
-    try {
-      const body = {
-        targetRevision: reconcile.targetRevision,
-        resolutions: reconcile.conflicts.map((c, i) => ({ objectId: c.objectId, choice: resolutions[conflictKey(c, i)] })),
-      };
-      const result = await api<{ planId: string; targetRevision: number }>(`/api/v1/versions/branches/${activeBranch.id}/resolve`, { method: 'POST', body });
-      setPlan({ branchId: activeBranch.id, branchName: activeBranch.name, planId: result?.planId ?? null, targetRevision: result?.targetRevision ?? reconcile.targetRevision });
-      setReconcile(null);
-      setResolutions({});
-    } catch (error) {
-      showApiError(error);
-      setVersionError(apiErrorMessage(error, 'اعمال انتخاب تعارض‌ها ناموفق بود'));
-    } finally { setVersionBusy(null); }
-  };
-
-  const doPost = async () => {
-    if (!plan) return;
-    setVersionBusy('post');
-    setVersionError(null);
-    try {
-      let planId = plan.planId;
-      let targetRevision = plan.targetRevision;
-      if (!planId) {
-        // No conflicts and no plan id: ask the server to materialise the plan, then post it.
-        const resolved = await api<{ planId: string; targetRevision: number }>(`/api/v1/versions/branches/${plan.branchId}/resolve`, { method: 'POST', body: { targetRevision, resolutions: [] } });
-        planId = resolved?.planId ?? null;
-        targetRevision = resolved?.targetRevision ?? targetRevision;
-        if (!planId) throw new Error('شناسه برنامه ثبت نسخه از سوی سرور بازگردانده نشد؛ لطفاً دوباره همگام‌سازی کنید.');
+  // Monitoring draw (visit polygon / manual GPS route).
+  useEffect(() => {
+    const map = mapRef.current; if (!map || !monitorTool || bottomTab !== 'monitor') return;
+    const draw = new Draw({ type: monitorTool === 'drawVisit' ? 'Polygon' : 'LineString' }); dblClickRef.current?.setActive(false);
+    draw.on('drawend', (evt) => {
+      const geometry = evt.feature.getGeometry(); if (!geometry) return;
+      if (monitorTool === 'drawVisit') {
+        const geo = GEO.writeGeometryObject(geometry, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857', decimals: 7 }) as unknown as GeoGeometry;
+        setMonitoring((prev) => ({ ...prev, visitPolygon: geo })); setMonitorDisplayPersisted((prev) => ({ ...prev, showVisitPolygon: true, spatialDefectFilter: true })); message.success(t('map.monitor.visitDrawn'));
+      } else {
+        const route = (geometry as LineString).getCoordinates().map((c) => { const [lon, lat] = toLonLat(c); return [lon, lat] as [number, number]; });
+        setMonitoring((prev) => ({ ...prev, gpsRoute: route })); setMonitorDisplayPersisted((prev) => ({ ...prev, showGps: true })); message.success(t('map.monitor.gpsDrawn'));
       }
-      const result = await api<{ revision: number; affectedLayers: string[]; message: string }>(`/api/v1/versions/branches/${plan.branchId}/post`, { method: 'POST', body: { planId, targetRevision } });
-      // Posting closes the private branch: go back to the default branch (selectBranch resets dialog state),
-      // then show the success result for the branch that was just posted.
-      selectBranch(null);
-      setPostedBranchName(plan.branchName);
-      setPostResult({ revision: result?.revision, affectedLayers: Array.isArray(result?.affectedLayers) ? result.affectedLayers : [], message: result?.message ?? '' });
-      setVersionOpen(true);
-      await Promise.all([
-        refreshData(),
-        queryClient.invalidateQueries({ queryKey: ['profiles'] }),
-      ]);
-    } catch (error) {
-      showApiError(error);
-      setVersionError(apiErrorMessage(error, 'ثبت نسخه خصوصی ناموفق بود'));
-    } finally { setVersionBusy(null); }
-  };
+      setMonitorTool(null);
+    });
+    map.addInteraction(draw); return () => { map.removeInteraction(draw); dblClickRef.current?.setActive(true); };
+  }, [monitorTool, bottomTab]);
 
-  // ---- Save current view as a profile ---------------------------------------
-  const openSaveProfile = () => {
-    const preferred = ownProfiles.find((p) => p.id === requestedProfileId) ?? ownProfiles.find((p) => p.isDefault) ?? ownProfiles[0];
-    setSaveProfileId(preferred?.id);
-    setSaveProfileOpen(true);
-  };
-
-  const saveViewToProfile = async () => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (!saveProfileId) { message.warning('ابتدا پروفایل مقصد را انتخاب کنید'); return; }
-    const view = map.getView();
-    const center = view.getCenter();
-    if (!center) return;
-    const [lon, lat] = toLonLat(center).map((n) => Number(n.toFixed(7)));
-    const size = map.getSize();
-    const extent = size ? transformExtent(view.calculateExtent(size), 'EPSG:3857', 'EPSG:4326').map((n) => Number(n.toFixed(7))) : undefined;
-    // Canonical superset: backend-compatible extent/basemapId/visibility plus our center/zoom/rotation.
-    // Preserve unrelated keys from the target profile; basemapId is the only basemap setting.
-    const updates: MapProfileContent = {
-      version: 1,
-      center: [lon, lat],
-      zoom: Number((view.getZoom() ?? DEFAULT_ZOOM).toFixed(3)),
-      rotation: Number((view.getRotation() ?? 0).toFixed(5)),
-      extent,
-      basemapId: selectedBasemap?.id ?? null,
-      layerIds: layers.map((l) => l.id),
-      visibility: Object.fromEntries(layers.map((l) => [l.id, layerVisible[l.id] !== false])),
-      hiddenLayerCodes: layers.filter((l) => layerVisible[l.id] === false).map((l) => l.code),
+  // Escape / undo / redo keyboard shortcuts.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setIdentify(null); setSelectedFeatureId(null); setMonitorPopup(null); setMeasureMode(null); setRectZoomActive(false); setMonitorTool(null); if (bottomTab === 'entry' && entryTool !== 'select') setEntryTool('select'); return; }
+      if (isEditableElement(event.target) || bottomTab !== 'entry') return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redoDrafts(); else undoDrafts(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redoDrafts(); }
     };
-    const targetProfile = profilesQuery.data?.items.find((p) => p.id === saveProfileId);
-    const content = buildProfileContent(parseProfileContent(targetProfile?.content), updates);
-    setSavingProfile(true);
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, [bottomTab, entryTool]);
+
+  const updateLayerPref = (layerId: string, patch: Partial<LayerPref>) => setLayerPrefs((prev) => ({ ...prev, [layerId]: { ...(prev[layerId] ?? {}), ...patch } }));
+  const profileUpdates = (): MapProfileContent | null => {
+    const map = mapRef.current; if (!map) return null; const view = map.getView(); const center = view.getCenter(); if (!center) return null; const [lon, lat] = toLonLat(center);
+    const size = map.getSize(); const extent = size ? transformExtent(view.calculateExtent(size), 'EPSG:3857', 'EPSG:4326') : undefined;
+    const visibility: Record<string, boolean> = {}; const hiddenLayerCodes: string[] = [];
+    for (const l of layers) { const v = layerPrefs[l.id]?.visible !== false; visibility[l.id] = v; if (!v) hiddenLayerCodes.push(l.code); }
+    const style: Record<string, LayerStyle> = {}; const opacity: Record<string, number> = {}; const labels: Record<string, LabelConfig> = {}; const tooltipFields: Record<string, string[]> = {};
+    for (const [id, pref] of Object.entries(layerPrefs)) { if (pref.style) style[id] = pref.style; if (typeof pref.opacity === 'number') opacity[id] = pref.opacity; if (pref.label) labels[id] = pref.label; if (pref.tooltipFields) tooltipFields[id] = pref.tooltipFields; }
+    const thematic: ThematicConfig | null = thematicState.enabled && thematicState.field1 ? { field1: thematicState.field1, field2: thematicState.field2 } : null;
+    return { version: 1, center: [lon, lat], zoom: view.getZoom() ?? DEFAULT_VIEW.zoom, rotation: view.getRotation(), extent: extent?.map((n) => Number(n.toFixed(7))), basemapKey, basemapId: basemapKey.startsWith('org:') ? basemapKey.slice(4) : null, layerIds: layers.map((l) => l.id), visibility, hiddenLayerCodes, style, opacity, labels, tooltipFields, thematic, monitoring: monitorDisplay };
+  };
+  const applyProfile = (profile: MapProfile) => {
+    const map = mapRef.current; if (!map) return; const content = parseProfileContent(profile.content); const view = map.getView();
+    const center = Array.isArray(content.center) && content.center.length === 2 && content.center.every((n) => typeof n === 'number' && Number.isFinite(n)) ? content.center : null;
+    const extent = Array.isArray(content.extent) && content.extent.length === 4 && content.extent.every((n) => typeof n === 'number' && Number.isFinite(n)) ? content.extent : null;
+    if (center) { view.setCenter(fromLonLat(center)); if (typeof content.zoom === 'number') view.setZoom(clampZoom(content.zoom)); if (typeof content.rotation === 'number') view.setRotation(content.rotation); if (extent && typeof content.zoom !== 'number') view.fit(transformExtent(extent, 'EPSG:4326', 'EPSG:3857'), { padding: [40, 40, 40, 40], maxZoom: 16 }); }
+    else if (extent) view.fit(transformExtent(extent, 'EPSG:4326', 'EPSG:3857'), { padding: [40, 40, 40, 40], maxZoom: 16 });
+    const nextBasemap = typeof content.basemapKey === 'string' ? content.basemapKey : content.basemapKey === null ? 'none' : content.basemapId ? `org:${content.basemapId}` : null;
+    if (nextBasemap && !hiddenBasemapKeys.includes(nextBasemap)) setBasemapKey(nextBasemap);
+    const nextPrefs: Record<string, LayerPref> = {}; const visibility = content.visibility && typeof content.visibility === 'object' ? content.visibility : null; const styles = content.style && typeof content.style === 'object' ? content.style : {};
+    for (const layer of layers) {
+      const pref: LayerPref = {}; if (visibility && layer.id in visibility) pref.visible = visibility[layer.id] !== false; if (styles[layer.id] && typeof styles[layer.id] === 'object') pref.style = styles[layer.id] as LayerStyle;
+      if (content.opacity && typeof content.opacity[layer.id] === 'number') pref.opacity = content.opacity[layer.id]; if (content.labels && content.labels[layer.id]) pref.label = content.labels[layer.id]; if (content.tooltipFields && Array.isArray(content.tooltipFields[layer.id])) pref.tooltipFields = content.tooltipFields[layer.id];
+      if (Object.keys(pref).length > 0) nextPrefs[layer.id] = pref;
+    }
+    setLayerPrefs(nextPrefs); setThematicState((prev) => content.thematic ? { enabled: true, layerId: null, field1: content.thematic!.field1, field2: content.thematic!.field2 ?? null } : { ...prev, enabled: false });
+    if (content.monitoring) setMonitorDisplay((prev) => ({ ...prev, ...content.monitoring })); setActiveProfileId(profile.id); initialFitDoneRef.current = true;
+  };
+  const saveProfileNow = async () => {
+    const name = normalizeProfileName(saveProfileName); if (!name) { message.warning(t('map.profiles.name')); return; } const updates = profileUpdates(); if (!updates) return;
+    const existing = findOwnProfileByName(ownProfiles, name); const content = buildProfileContent(parseProfileContent(existing?.content), updates); setSavingProfile(true);
     try {
-      await api(`/api/v1/profiles/${saveProfileId}/content`, { method: 'PUT', body: { content } });
-      message.success('نمای فعلی نقشه در پروفایل ذخیره شد');
-      setSaveProfileOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['profiles'] });
+      let savedId: string;
+      if (existing) { await api(`/api/v1/profiles/${existing.id}/content`, { method: 'PUT', body: { content } }); savedId = existing.id; }
+      else { const created = await api<MapProfile>('/api/v1/profiles', { method: 'POST', body: { name, description: '', content, isDefault: ownProfiles.length === 0 } }); savedId = created.id; }
+      await queryClient.invalidateQueries({ queryKey: ['profiles'] }); setActiveProfileId(savedId); setSaveProfileOpen(false); setSearchParams({ profile: savedId }, { replace: true }); message.success(t('map.profiles.saved'));
     } catch (error) { showApiError(error); } finally { setSavingProfile(false); }
   };
+  const quickSaveProfile = async () => {
+    if (!activeProfile || activeProfile.isSystem || !activeProfile.isOwner) { setSaveProfileName(''); setSaveProfileOpen(true); return; } if (savingProfile) return;
+    const updates = profileUpdates(); if (!updates) return; const content = buildProfileContent(parseProfileContent(activeProfile.content), updates); setSavingProfile(true);
+    try { await api(`/api/v1/profiles/${activeProfile.id}/content`, { method: 'PUT', body: { content } }); await queryClient.invalidateQueries({ queryKey: ['profiles'] }); message.success(t('map.profiles.saved')); } catch (error) { showApiError(error); } finally { setSavingProfile(false); }
+  };
+  const copyProfile = async (profile: MapProfile) => {
+    try { if (profile.isSystem) await api('/api/v1/profiles/copy-system', { method: 'POST', body: { name: `${profile.name} - ${language === 'en' ? 'copy' : 'کپی'}`, makeDefault: false } }); else await api(`/api/v1/profiles/${profile.id}/copy`, { method: 'POST', body: { name: `${profile.name} - ${language === 'en' ? 'copy' : 'کپی'}` } }); await queryClient.invalidateQueries({ queryKey: ['profiles'] }); message.success(t('map.profiles.copied')); } catch (error) { showApiError(error); }
+  };
+  const deleteProfile = (profile: MapProfile) => { modal.confirm({ title: `${t('common.delete')} · ${profile.name}`, okText: t('common.delete'), cancelText: t('common.cancel'), okButtonProps: { danger: true }, onOk: async () => { try { await api('/api/v1/profiles', { method: 'DELETE', body: { ids: [profile.id] } }); await queryClient.invalidateQueries({ queryKey: ['profiles'] }); if (activeProfileId === profile.id) { setActiveProfileId(null); setSearchParams({}, { replace: true }); } message.success(t('map.profiles.deleted')); } catch (error) { showApiError(error); } } }); };
+  const setDefaultProfile = async (profile: MapProfile) => { try { await api(`/api/v1/profiles/${profile.id}`, { method: 'PUT', body: { name: profile.name, description: profile.description ?? '', isDefault: true } }); await queryClient.invalidateQueries({ queryKey: ['profiles'] }); message.success(t('map.profiles.defaultSet')); } catch (error) { showApiError(error); } };
 
-  // ---- Print contract (print engine itself is outside this module) -----------
-  const requestPrint = async (confirmWithoutBasemap = false) => {
-    const map = mapRef.current;
-    if (!map) return;
-    const size = map.getSize();
-    if (!size) { message.warning('نقشه هنوز آماده چاپ نیست'); return; }
-    const extent = map.getView().calculateExtent(size).map((n) => Number(n.toFixed(6)));
-    const body = confirmWithoutBasemap
-      ? { basemapId: null, basemapRevision: null, extent, crs: 'EPSG:3857', confirmWithoutBasemap: true }
-      : { basemapId: selectedBasemap?.id ?? null, basemapRevision: selectedBasemap?.revision ?? null, extent, crs: selectedBasemap?.crs ?? 'EPSG:3857', confirmWithoutBasemap: false };
-    setPrintLoading(true);
+  useEffect(() => {
+    if (!catalog || !mapRef.current || !canProfiles || profilesQuery.isLoading) return;
+    const requested = searchParams.get('profile'); const key = requested ? `req:${requested}` : 'startup'; if (appliedProfileRef.current === key) return;
+    const target = requested ? profiles.find((p) => p.id === requested) ?? null : profiles.find((p) => p.isDefault && p.isOwner) ?? systemProfile ?? null;
+    appliedProfileRef.current = key; if (target) applyProfile(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, canProfiles, profilesQuery.isLoading, profilesQuery.data, catalog]);
+
+  // Search actions.
+  const runSearch = () => {
+    setSearchError(null);
     try {
-      const plan = await api<BasemapPrintPlan>('/api/webgis/v1/print/plan', { method: 'POST', body });
-      setPrintConfirm(null);
-      setPrintPlan(plan);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409 &&
-          (error.code === 'print_confirmation_required' || error.code === 'print_without_basemap_requires_confirmation')) {
-        setPrintConfirm({ message: error.message, code: error.code });
-        return;
+      let matches: GeoFeature[]; let summary: string;
+      if (searchMode === 'filter') {
+        const valid = conditions.filter((c) => c.layerId && c.value.trim() !== ''); if (valid.length === 0) { setSearchError(t('map.search.error')); return; }
+        matches = combineMatchSets(valid.map((c) => runSimpleSearch(features, { layerId: c.layerId, fieldKey: c.fieldKey, operator: c.operator, value: c.value }, searchCtx)), combinator);
+        summary = valid.map((c) => `${layerById.get(c.layerId)?.title ?? ''}: ${c.fieldKey} ${SEARCH_OPERATOR_LABELS[c.operator]} ${c.value}`).join(` ${combinator} `);
+      } else {
+        if (!queryText.trim()) { setSearchError(t('map.search.error')); return; }
+        matches = runAdvancedSearch(features, queryText, queryLayerId, searchCtx); summary = `${queryLayerId ? layerById.get(queryLayerId)?.title ?? '' : t('map.search.layerAll')} · ${queryText.trim()}`;
       }
-      showApiError(error);
-    } finally {
-      setPrintLoading(false);
+      setSearchResultIds(matches.map((f) => f.id)); setSearchSummary(summary); setBottomTab('results'); setPanel(null); setSelectedFeatureId(null); setIdentify(null);
+      if (matches.length > 0) { window.setTimeout(() => fitFeatureIds(matches.map((f) => f.id), 16, 350), 0); message.success(t('map.search.resultCount', { count: matches.length })); } else message.info(t('map.search.noResults'));
+    } catch (error) { setSearchError(error instanceof Error ? error.message : t('map.search.error')); setSearchResultIds(null); setSearchSummary(null); }
+  };
+  const clearSearch = () => { setSearchResultIds(null); setSearchSummary(null); setSearchError(null); searchSourceRef.current?.clear(); if (bottomTab === 'results') setBottomTab(null); setQuickQuery(''); };
+  const selectSearchRow = (id: string) => { setSelectedFeatureId(id); fitFeatureIds([id], 16, 300); const f = featureMapRef.current.get(id); const c = f ? featureCenter3857(f) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null; setIdentify({ featureId: id, pixel: (p as [number, number]) ?? [360, 160] }); };
+  const runQuickSearch = (raw?: string) => {
+    const value = (raw ?? quickQuery).trim(); const q = value.toLowerCase(); if (!q) return;
+    const matches = features.filter((f) => [f.properties.businessCode, f.properties.state, f.properties.areaTitle, ...Object.values(f.properties?.attrs ?? {})].some((v) => String(v ?? '').toLowerCase().includes(q)));
+    if (matches.length === 0) { message.info(t('map.search.quickNoResult')); return; }
+    setSearchMode('query'); setQueryText(value); setQueryLayerId(null); setSearchResultIds(matches.map((f) => f.id)); setSearchSummary(`${t('map.search.quick')} ${value}`); setSearchError(null); setSearchDisplay('items'); setBottomTab(null);
+    setSelectedFeatureId(matches[0].id); fitFeatureIds(matches.map((f) => f.id), 16, 300); const f = featureMapRef.current.get(matches[0].id); const c = f ? featureCenter3857(f) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null; setIdentify({ featureId: matches[0].id, pixel: (p as [number, number]) ?? [360, 160] });
+  };
+  const quickMatches = useMemo(() => { const q = quickQuery.trim().toLowerCase(); if (q.length < 2) return []; return features.filter((f) => [f.properties.businessCode, f.properties.areaTitle, ...Object.values(f.properties?.attrs ?? {})].some((v) => String(v ?? '').toLowerCase().includes(q))).slice(0, 6); }, [quickQuery, features]);
+
+  // Spatial entry editing actions.
+  const selectedDrafts = useMemo(() => drafts.filter((d) => selectedDraftIds.includes(d.id)), [drafts, selectedDraftIds]);
+  const editSelected = (transform: (draft: DraftFeature) => DraftFeature[]) => { if (selectedDrafts.length === 0) { message.warning(t('map.entry.noSelection')); return; } commitDrafts((current) => current.flatMap((d) => selectedDraftIds.includes(d.id) ? transform(d) : [d])); };
+  const markEdited = (draft: DraftFeature, geometry = draft.geometry): DraftFeature => ({ ...draft, geometry, changeType: 'edited', color: DRAFT_COLORS.edited });
+  const rotateSelected = () => { editSelected((d) => [markEdited(d, rotateGeometry(d.geometry, angleInput))]); message.success(t('map.entry.rotated')); };
+  const applySymbolAngle = () => { const points = selectedDrafts.filter((d) => d.geometry.type === 'Point'); if (points.length === 0) { message.warning(t('map.entry.needPoint')); return; } editSelected((d) => [d.geometry.type === 'Point' ? { ...d, symbolAngle: angleInput, changeType: 'edited', color: DRAFT_COLORS.edited } : d]); };
+  const alignSymbolAngle = () => {
+    const points = selectedDrafts.filter((d) => d.geometry.type === 'Point'); if (points.length === 0) { message.warning(t('map.entry.needPoint')); return; }
+    const lines: [number, number][][] = []; for (const d of drafts) if (d.geometry.type === 'LineString') lines.push(d.geometry.coordinates); for (const f of features) if (f.geometry?.type === 'LineString') lines.push(f.geometry.coordinates);
+    if (lines.length === 0) { message.warning(t('map.entry.needLine')); return; }
+    let chosen = 0;
+    commitDrafts((current) => current.map((d) => {
+      if (!selectedDraftIds.includes(d.id) || d.geometry.type !== 'Point') return d; const [cx, cy] = d.geometry.coordinates as [number, number]; let bestAngle = 0; let bestDist = Infinity;
+      for (const coords of lines) for (let i = 0; i < coords.length - 1; i++) { const [x1, y1] = coords[i], [x2, y2] = coords[i + 1]; const d2 = (((x1 + x2) / 2) - cx) ** 2 + (((y1 + y2) / 2) - cy) ** 2; if (d2 < bestDist) { bestDist = d2; bestAngle = Math.atan2((x2 - x1) * Math.cos(cy * Math.PI / 180), y2 - y1) * 180 / Math.PI; } }
+      chosen = Math.round(bestAngle); return { ...d, symbolAngle: chosen, changeType: 'edited', color: DRAFT_COLORS.edited };
+    }));
+    setAngleInput(chosen); message.success(t('map.entry.angleAligned'));
+  };
+  const offsetSelected = (side: 'left' | 'right' | 'both') => {
+    const lines = selectedDrafts.filter((d) => d.geometry.type === 'LineString'); if (lines.length === 0) { message.warning(t('map.entry.needLine')); return; }
+    const clones: DraftFeature[] = []; for (const line of lines) { for (const sign of side === 'both' ? [1, -1] : [side === 'left' ? 1 : -1]) clones.push({ ...line, id: newId('draft'), name: `${line.name} ${side === 'both' ? (sign > 0 ? 'L' : 'R') : side}`, geometry: { type: 'LineString', coordinates: offsetLine(line.geometry.coordinates as [number, number][], sign * offsetMeters) }, changeType: 'new', color: DRAFT_COLORS.new, createdAt: Date.now() }); }
+    commitDrafts((current) => [...current, ...clones]); message.success(t('map.entry.offsetDone'));
+  };
+  const mergeSelected = () => { const result = mergePolygonDrafts(selectedDrafts, () => newId('draft')); if (!result) { message.warning(t('map.entry.needPolygons')); return; } commitDrafts((current) => [...current.filter((d) => !selectedDraftIds.includes(d.id)), result.merged]); setSelectedDraftIds([result.merged.id]); message.success(t('map.entry.mergedMsg')); };
+  const copySelected = () => { if (selectedDrafts.length === 0) { message.warning(t('map.entry.noSelection')); return; } const clones = selectedDrafts.map((d) => ({ ...d, id: newId('draft'), name: `${d.name} ${language === 'en' ? 'copy' : 'کپی'}`, geometry: translateGeometryMeters(d.geometry, 60, 0), changeType: 'new' as const, color: DRAFT_COLORS.new, createdAt: Date.now() })); commitDrafts((current) => [...current, ...clones]); setSelectedDraftIds(clones.map((c) => c.id)); };
+  const moveSelected = () => editSelected((d) => [markEdited(d, translateGeometryMeters(d.geometry, moveDx, moveDy))]);
+  const applyPattern = () => { if (selectedDrafts.length === 0) { message.warning(t('map.entry.noSelection')); return; } const clones = patternDrafts(selectedDrafts, patternRows, patternCols, patternDx, patternDy, () => newId('draft')); commitDrafts((current) => [...current, ...clones]); if (clones.length > 0) setSelectedDraftIds(clones.map((c) => c.id)); };
+  const clearQueue = () => { if (drafts.length === 0) return; modal.confirm({ title: t('map.entry.clearQueue'), content: t('map.entry.clearConfirm'), okText: t('common.clear'), cancelText: t('common.cancel'), okButtonProps: { danger: true }, onOk: () => { commitDrafts([]); setSelectedDraftIds([]); } }); };
+
+  // External layers.
+  async function bytesOf(files: File[]): Promise<{ name: string; data: Uint8Array }[]> {
+    const entries: { name: string; data: Uint8Array }[] = [];
+    for (const file of files) entries.push({ name: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, data: new Uint8Array(await file.arrayBuffer()) });
+    return entries;
+  }
+  const uploadExternalFiles = async (files: File[], kind: 'package' | 'folder') => {
+    if (files.length === 0 || uploadingExternal) return; setUploadingExternal(true);
+    try {
+      let blob: Blob; let filename: string; let title: string;
+      if (kind === 'package' && files.length === 1 && /\.(zip|kml|kmz|geojson|json)$/i.test(files[0].name)) { blob = files[0]; filename = files[0].name; title = files[0].name.replace(/\.[^.]+$/, ''); }
+      else {
+        if (kind === 'package' && files.every((f) => !/\.(zip|shp|shx|dbf|prj|cpg|kml|kmz|geojson|json)$/i.test(f.name))) throw new Error(t('map.external.pkgHint'));
+        const entries = await bytesOf(files); const zipBytes = createZip(entries); blob = new Blob([zipBytes as BlobPart], { type: 'application/zip' }); filename = `upload-${Date.now()}.zip`; const root = entries[0]?.name.split('/')[0] || files[0].name.replace(/\.[^.]+$/, ''); title = root.replace(/\.gdb$/i, '') || 'external';
+      }
+      const form = new FormData(); form.append('file', blob, filename); form.append('title', title.slice(0, 180));
+      const result = await uploadApi<{ layerId: string; title: string; featureCount: number }>('/api/v1/import/layers', form);
+      setExternalPrefs((prev) => [...prev, { layerId: result.layerId, title: result.title || title, filename, color: '#0284c7', visible: true, createdAtUtc: new Date().toISOString() }]);
+      setRemovedExternalIds((prev) => prev.filter((id) => id !== result.layerId)); setLayerPrefs((prev) => ({ ...prev, [result.layerId]: { ...(prev[result.layerId] ?? {}), visible: true } }));
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['catalog'] }), queryClient.invalidateQueries({ queryKey: ['features'] })]);
+      message.success(t('map.external.uploadSuccess', { title: result.title || title, count: result.featureCount }));
+    } catch (error) { showApiError(error); } finally { setUploadingExternal(false); }
+  };
+  const fitExternalLayerById = (layerId: string): boolean => fitFeatureIds(features.filter((f) => f.properties.layerId === layerId).map((f) => f.id), 16, 350);
+  const handleExternalInput = (event: React.ChangeEvent<HTMLInputElement>, kind: 'package' | 'folder') => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void uploadExternalFiles(files, kind); };
+  const updateExternal = (layerId: string, patch: Partial<ExternalLayerPref>) => { setExternalPrefs((prev) => prev.map((p) => p.layerId === layerId ? { ...p, ...patch } : p)); if (patch.visible !== undefined) updateLayerPref(layerId, { visible: patch.visible }); };
+  const removeExternal = (layerId: string) => { setExternalPrefs((prev) => prev.filter((p) => p.layerId !== layerId)); setRemovedExternalIds((prev) => prev.includes(layerId) ? prev : [...prev, layerId]); setLayerPrefs((prev) => ({ ...prev, [layerId]: { ...(prev[layerId] ?? {}), visible: false } })); };
+
+  // GPS + monitoring helpers.
+  const stopGpsTracking = () => { if (gpsWatchRef.current !== null) navigator.geolocation?.clearWatch(gpsWatchRef.current); gpsWatchRef.current = null; setGpsTracking(false); };
+  const startGpsTracking = () => {
+    if (!navigator.geolocation) { message.warning(t('map.monitor.gpsUnsupported')); return; } if (gpsWatchRef.current !== null) { stopGpsTracking(); message.info(t('map.monitor.gpsStopped')); return; }
+    setGpsTracking(true); message.info(t('map.monitor.gpsStarted'));
+    gpsWatchRef.current = navigator.geolocation.watchPosition((position) => { const point: [number, number] = [position.coords.longitude, position.coords.latitude]; setMonitoring((prev) => { const last = prev.gpsRoute[prev.gpsRoute.length - 1]; if (last && Math.abs(last[0] - point[0]) < 1e-7 && Math.abs(last[1] - point[1]) < 1e-7) return prev; return { ...prev, gpsRoute: [...prev.gpsRoute, point] }; }); setMonitorDisplayPersisted((prev) => ({ ...prev, showGps: true })); }, () => { stopGpsTracking(); message.warning(t('map.monitor.gpsDenied')); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+  };
+  const selectMonitor = (kind: 'defect' | 'incident' | 'visitBase', id: string) => {
+    const map = mapRef.current; let item: { lon: number; lat: number } | undefined;
+    if (kind === 'defect') item = monitoring.defects.find((d) => d.id === id); else if (kind === 'incident') item = monitoring.incidents.find((i) => i.id === id); else item = monitoring.visitBases.find((b) => b.id === id);
+    if (item && map) { const view = map.getView(); view.animate({ center: fromLonLat([item.lon, item.lat]), zoom: Math.max(view.getZoom() ?? 13, 14), duration: 300 }); const pixel = map.getPixelFromCoordinate(fromLonLat([item.lon, item.lat])); setMonitorPopup({ kind, id, pixel: pixel ? [pixel[0], pixel[1]] : undefined }); setIdentify(null); setSelectedFeatureId(null); }
+  };
+  const printIncident = (incident: (typeof monitoring.incidents)[number]) => { const win = window.open('', '_blank', 'width=900,height=720'); if (!win) { message.warning(t('map.monitor.printIncident')); return; } win.document.open(); win.document.write(buildIncidentReportHtml(incident, language as 'fa' | 'en')); win.document.close(); win.focus(); };
+  const exportMobile = () => {
+    try {
+      const kmlLayers: KmlLayerInput[] = [];
+      for (const layer of orgLayers.concat(externalLayers.map((e) => e.layer))) {
+        if (layerPrefs[layer.id]?.visible === false) continue; if (externalIds.has(layer.id) && !externalPrefs.some((p) => p.layerId === layer.id)) continue;
+        const layerFeatures = features.filter((f) => f.properties.layerId === layer.id && f.geometry && !(searchMode === 'filter' && searchResultIds && !searchResultIds.includes(f.id))); if (layerFeatures.length === 0) continue;
+        kmlLayers.push({ id: layer.id, title: layer.title, color: styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) }), features: layerFeatures.map((f) => ({ geometry: f.geometry, properties: { businessCode: f.properties.businessCode, state: f.properties.state, area: f.properties.areaTitle, layer: layer.title, ...(f.properties.attrs ?? {}) } })) });
+      }
+      if (drafts.length > 0) kmlLayers.push({ id: 'entry-drafts', title: t('map.entry.queue'), color: '#d97706', features: drafts.map((d) => ({ geometry: d.geometry, properties: { name: d.name, changeType: d.changeType, businessCode: d.name } })) });
+      if (monitorDisplay.showDefects) kmlLayers.push({ id: 'defects', title: t('map.monitor.defects'), color: '#dc2626', features: visibleDefects.map((d) => ({ geometry: { type: 'Point', coordinates: [d.lon, d.lat] }, properties: { code: d.code, title: language === 'en' ? d.titleEn : d.title, severity: d.severity, status: d.status } })) });
+      if (monitorDisplay.showIncidents) kmlLayers.push({ id: 'incidents', title: t('map.monitor.incidents'), color: '#b91c1c', features: monitoring.incidents.map((i) => ({ geometry: { type: 'Point', coordinates: [i.lon, i.lat] }, properties: { code: i.code, title: language === 'en' ? i.titleEn : i.title, severity: i.severity, status: i.status } })) });
+      if (monitorDisplay.showVisitBases) kmlLayers.push({ id: 'visit-bases', title: t('map.monitor.visitBases'), color: '#0f766e', features: monitoring.visitBases.map((b) => ({ geometry: { type: 'Point', coordinates: [b.lon, b.lat] }, properties: { title: language === 'en' ? b.titleEn : b.title, progress: `${b.progress}%`, visits: `${b.completedVisits}/${b.plannedVisits}` } })) });
+      if (monitorDisplay.showGps && monitoring.gpsRoute.length > 1) kmlLayers.push({ id: 'gps-route', title: t('map.monitor.gps'), color: '#2563eb', features: [{ geometry: { type: 'LineString', coordinates: monitoring.gpsRoute }, properties: { businessCode: 'GPS route' } }] });
+      if (monitorDisplay.showVisitPolygon && monitoring.visitPolygon) kmlLayers.push({ id: 'visit-area', title: t('map.monitor.visitPolygon'), color: '#0f766e', features: [{ geometry: monitoring.visitPolygon, properties: { businessCode: 'Visit area' } }] });
+      const map = mapRef.current; const view = map?.getView(); const center = view?.getCenter(); const lonLat = center ? toLonLat(center) : viewCenter; const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13);
+      const bytes = buildMobileKmz(kmlLayers, { title: 'WebGIS mobile export', generatedAtUtc: new Date().toISOString(), view: { center: lonLat, zoom: view?.getZoom() ?? currentZoom }, basemap: basemapKey, layers: kmlLayers.map((l) => ({ id: l.id, title: l.title, count: l.features.length })), language });
+      downloadBytes(bytes, `webgis-mobile-${stamp}.kmz`, 'application/vnd.google-earth.kmz'); message.success(t('map.monitor.exported'));
+    } catch (error) { showApiError(error); }
+  };
+
+  // Basemap removal + print helpers.
+  const removeSelectedBasemap = () => { if (!basemapKey || basemapKey === 'none') return; setHiddenBasemapKeys((prev) => prev.includes(basemapKey) ? prev : [...prev, basemapKey]); message.info(t('map.basemap.removed')); };
+  const restoreBasemaps = () => { setHiddenBasemapKeys([]); message.success(t('map.basemap.restore')); };
+  const preparePrint = async () => {
+    const map = mapRef.current, group = basemapGroupRef.current; if (!map || printBusy) return; setPrintBusy(true);
+    const publicGoogle = basemapKey.startsWith('public:google'); const omit = !printOptions.includeBasemap || publicGoogle || !selectedBasemap; const layerList = map.getLayers(); const detach = omit && group && layerList.getArray().includes(group); let omitted = false;
+    try {
+      if (detach) layerList.remove(group); let canvas: HTMLCanvasElement;
+      try { canvas = await captureMapCanvas(map); } catch (error) { if (!detach && group) { layerList.remove(group); omitted = true; canvas = await captureMapCanvas(map); } else throw error; }
+      const imageUrl = canvas.toDataURL('image/jpeg', 0.92);
+      const legend = orgLayers.concat(externalLayers.map((e) => e.layer)).filter((l) => layerPrefs[l.id]?.visible !== false).map((l) => ({ title: l.title, color: styleColor({ ...(l.style ?? {}), ...(layerPrefs[l.id]?.style ?? {}) }) }));
+      const title = printOptions.title.trim() || t('nav.map'); const subtitle = printOptions.subtitle.trim() || formatDateTime(new Date().toISOString(), language);
+      const resolution = map.getView().getResolution() ?? 100; const scaleText = `1 : ${Math.max(1, Math.round(resolution * 96 / 0.0254)).toLocaleString(language === 'en' ? 'en-US' : 'fa-IR')}`;
+      setPrintPreview({ imageUrl, layout: printOptions.layout, title, subtitle, generatedAt: formatDateTime(new Date().toISOString(), language), legend: printOptions.includeLegend ? legend : [], scaleText, attribution: selectedBasemap?.attribution ?? '', basemapOmitted: omitted || !!detach, language }); setPrintPreviewOpen(true); message.success(t('map.print.printPrepared'));
+    } catch { message.error(t('map.print.basemapOmitted')); } finally { if (group && !layerList.getArray().includes(group)) layerList.insertAt(0, group); map.render(); setPrintBusy(false); }
+  };
+  const openPrintWindow = () => { if (!printPreview) return; const win = window.open('', '_blank', 'width=1100,height=850'); if (!win) { message.warning(t('common.print')); return; } win.document.open(); win.document.write(printSheetHtml(printPreview)); win.document.close(); win.focus(); window.setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 500); };
+  const downloadMapPdf = () => {
+    const map = mapRef.current; if (!map) return;
+    void (async () => {
+      try {
+        const canvas = await captureMapCanvas(map); const jpeg = jpegBytesFromDataUrl(canvas.toDataURL('image/jpeg', 0.92)); const pdf = buildMapPdf({ jpeg, width: canvas.width, height: canvas.height }); downloadBytes(pdf, pdfFilename(), 'application/pdf'); message.success(t('map.print.downloadPdf'));
+      } catch { message.error(t('map.print.basemapOmitted')); }
+    })();
+  };
+
+  // ---- Render ---------------------------------------------------------------
+  const fieldsFor = (layerId: string | null | undefined): { value: string; label: string }[] => {
+    const layer = layerId ? layerById.get(layerId) : null;
+    const schemaFields = layer ? typeById.get(layer.typeId)?.schema?.fields ?? [] : [];
+    const result = schemaFields.map((f) => ({ value: f.key, label: `${f.title} — ${f.key}` }));
+    if (result.length === 0) {
+      const keys = new Set<string>();
+      for (const l of layer ? [layer] : searchableLayers) for (const f of typeById.get(l.typeId)?.schema?.fields ?? []) keys.add(f.key);
+      for (const k of ['businessCode', 'state', 'areaTitle', 'layerTitle', 'typeTitle', 'revision']) keys.add(k);
+      for (const k of keys) result.push({ value: k, label: BUILTIN_LABELS[k] ? `${language === 'en' ? BUILTIN_LABELS[k].en : BUILTIN_LABELS[k].fa} — ${k}` : k });
+    } else {
+      for (const k of ['businessCode', 'state', 'areaTitle', 'revision']) result.push({ value: k, label: BUILTIN_LABELS[k] ? `${language === 'en' ? BUILTIN_LABELS[k].en : BUILTIN_LABELS[k].fa} — ${k}` : k });
     }
+    return result;
   };
-
-  // ---- View controls --------------------------------------------------------
-  const zoomBy = (delta: number) => {
-    const view = mapRef.current?.getView();
-    if (!view) return;
-    view.animate({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (view.getZoom() ?? DEFAULT_ZOOM) + delta)), duration: 200 });
+  const updateCondition = (id: string, patch: Partial<Condition>) => setConditions((prev) => prev.map((c) => c.id === id ? { ...c, ...patch } : c));
+  const addCondition = () => setConditions((prev) => [...prev, { id: newId('cond'), layerId: searchableLayers[0]?.id ?? '', fieldKey: 'businessCode', operator: 'contains', value: '' }]);
+  const lastCondition = conditions[conditions.length - 1];
+  const lastUniqueValues = lastCondition?.layerId && lastCondition?.fieldKey ? uniqueFieldValues(features, lastCondition.layerId, lastCondition.fieldKey).slice(0, 16) : [];
+  const searchResultFeatures = searchResultIds ? features.filter((f) => searchResultIds.includes(f.id)) : [];
+  const centerCoordRows = coordinateRows(viewCenter[0], viewCenter[1]);
+  const sourceX = Number(convertX); const sourceY = Number(convertY);
+  const convertedWgs = convertToWgs84(convertFrom, sourceX, sourceY);
+  let conversionOutput: string | null = null;
+  if (convertedWgs) {
+    const rows = coordinateRows(convertedWgs[0], convertedWgs[1]);
+    const key = convertTo === 'utm39n' ? 'utm39n' : convertTo;
+    const row = rows.find((r) => r.system === key);
+    if (row) conversionOutput = `${row.x} , ${row.y}`;
+  }
+  const activeStyleLayer = styleLayerId ? layerById.get(styleLayerId) ?? null : null;
+  const activeStylePref = styleLayerId ? layerPrefs[styleLayerId] ?? {} : {};
+  const activeStyle: LayerStyle = { ...(activeStyleLayer?.style ?? {}), ...(activeStylePref.style ?? {}) };
+  const styleFieldOptions = fieldsFor(styleLayerId);
+  const thematicFieldOptions = fieldsFor(thematicState.layerId);
+  const identifyFeature = identify ? features.find((f) => f.id === identify.featureId) ?? null : null;
+  const identifyLayer = identifyFeature ? layerById.get(identifyFeature.properties.layerId) : undefined;
+  const identifyType = identifyFeature ? typeById.get(identifyFeature.properties.typeId) : undefined;
+  const popupDefect = monitorPopup?.kind === 'defect' ? monitoring.defects.find((d) => d.id === monitorPopup.id) : undefined;
+  const popupIncident = monitorPopup?.kind === 'incident' ? monitoring.incidents.find((i) => i.id === monitorPopup.id) : undefined;
+  const popupBase = monitorPopup?.kind === 'visitBase' ? monitoring.visitBases.find((b) => b.id === monitorPopup.id) : undefined;
+  const panelTitle: Record<PanelKey, string> = {
+    layers: t('map.panelLayers'), basemap: t('map.basemap.title'), search: t('map.panelSearch'), style: t('map.panelStyle'), thematic: t('map.panelThematic'),
+    profiles: t('map.panelProfiles'), external: t('map.panelExternal'), coords: t('map.panelCoords'), print: t('map.panelPrint'),
   };
-  const resetView = () => {
-    const view = mapRef.current?.getView();
-    if (!view) return;
-    // Home = all loaded features when there are any, otherwise the default country-wide view.
-    if (fitAllFeatures(300)) { view.animate({ rotation: 0, duration: 250 }); return; }
-    view.animate({ center: fromLonLat(DEFAULT_CENTER), zoom: DEFAULT_ZOOM, rotation: 0, duration: 300 });
+  const choosePanel = (key: PanelKey) => setPanel((prev) => prev === key ? null : key);
+  const toggleBottom = (tab: Exclude<BottomTab, null>) => setBottomTab((prev) => prev === tab ? null : tab);
+  const chooseEntryTool = (tool: EntryTool) => {
+    if (scaleLockedNow && tool !== 'select') { message.warning(t('map.entry.locked', { min: scaleLock.minZoom, max: scaleLock.maxZoom })); return; }
+    setMeasureMode(null); setRectZoomActive(false); setEntryTool(tool);
   };
-  const zoomToFeature = (featureId: string) => {
-    const map = mapRef.current;
-    const geom = featureMapRef.current.get(featureId)?.getGeometry();
-    if (!map || !geom) return;
-    map.getView().fit(geom.getExtent(), { padding: [70, 70, 70, 70], maxZoom: 16, duration: 350 });
-  };
-
-  // ---- Derived UI values -----------------------------------------------------
-  const drawButtonText = drawMode ? 'لغو ترسیم' : (targetLayer && GEOMETRY_KINDS.includes(targetLayer.geometryKind) ? DRAW_LABEL[targetLayer.geometryKind] : 'افزودن عارضه');
-  const drawDisabledReason = !activeBranch ? 'برای افزودن عارضه ابتدا یک نسخه خصوصی انتخاب یا ایجاد کنید'
-    : areasQuery.isLoading ? 'در حال بارگذاری امور قابل دسترسی…'
-      : areas.length === 0 ? 'هیچ اموری به حساب شما تخصیص نیافته است؛ برای تخصیص امور با مدیر سامانه تماس بگیرید'
-        : !targetLayer ? 'ابتدا لایه مقصد را از فهرست لایه‌ها انتخاب کنید'
-          : !GEOMETRY_KINDS.includes(targetLayer.geometryKind) ? 'نوع هندسه این لایه برای ترسیم پشتیبانی نمی‌شود' : '';
-  const updateDisabledReason = !activeBranch ? 'برای ویرایش ابتدا یک نسخه خصوصی انتخاب کنید' : '';
-  const conflicts = reconcile?.conflicts ?? [];
-  const allResolved = conflicts.length > 0 && conflicts.every((c, i) => !!resolutions[conflictKey(c, i)]);
-
-  function renderLayerCard(layer: LayerDef) {
-    const type = typeById.get(layer.typeId);
-    const count = visibleFeatures.filter((f) => f.properties.layerId === layer.id).length;
-    const checked = layerVisible[layer.id] !== false;
-    const isTarget = targetLayerId === layer.id;
-    return (
-      <div key={layer.id} className={`layer-item${isTarget ? ' layer-item--target' : ''}`}>
-        <div className="layer-item-top">
-          <Checkbox checked={checked} onChange={(e) => toggleLayer(layer.id, e.target.checked)} aria-label={`نمایش لایه ${layer.title}`} />
-          <span className="layer-symbol" aria-hidden="true"><StylePreview style={layer.style} geometryKind={layer.geometryKind} size={24} /></span>
-          <span className="layer-title">{layer.title}</span>
-          <span className="layer-count" title="تعداد عارضه‌های بارگذاری‌شده">{faNum(count)}</span>
-          {canManageLayers ? (
-            <Tooltip title={`ویرایش سیمبولوژی لایه «${layer.title}»`}>
-              <Button
-                type="text" size="small" className="layer-style-btn" icon={<BgColorsOutlined />}
-                aria-label={`سیمبولوژی لایه ${layer.title}`} onClick={() => openStyleEditor(layer)}
-              />
-            </Tooltip>
-          ) : null}
-          <Tooltip title={`جدول داده‌های لایه «${layer.title}»`}>
-            <Button
-              type="text" size="small" className="layer-table-btn" icon={<TableOutlined />}
-              aria-label={`جدول لایه ${layer.title}`} onClick={() => openLayerTable(layer.id)}
-            />
-          </Tooltip>
-        </div>
-        <div className="layer-item-bottom">
-          <Radio
-            checked={isTarget} onChange={() => { if (bulkMode) cancelBulk(); if (drawMode) setDrawMode(null); setTargetLayerId(layer.id); }}
-            aria-label={`انتخاب لایه ${layer.title} به‌عنوان لایه مقصد`}
-          >
-            <span className="layer-target-label">لایه مقصد</span>
-          </Radio>
-          <span className="layer-meta">{type?.title ?? layer.typeCode} · {GEOMETRY_LABEL[layer.geometryKind] ?? layer.geometryKind}</span>
-        </div>
-      </div>
-    );
-  }
-
-  function renderLayerGroup(group: LayerGroupDef): React.ReactNode {
-    const ids = descendantLayerIds(group.id);
-    const visibleLayerCount = ids.filter((id) => layerVisible[id] !== false).length;
-    const checked = ids.length > 0 && visibleLayerCount === ids.length;
-    const indeterminate = visibleLayerCount > 0 && visibleLayerCount < ids.length;
-    const collapsed = collapsedGroups[group.id] === true;
-    const groupCount = visibleFeatures.filter((feature) => ids.includes(feature.properties.layerId)).length;
-    return (
-      <div className="layer-group" key={`group-${group.id}`}>
-        <div className="layer-group-row">
-          <Button
-            type="text" size="small" className="layer-group-toggle"
-            icon={collapsed ? <LeftOutlined /> : <DownOutlined />}
-            aria-label={collapsed ? `باز کردن گروه ${group.title}` : `بستن گروه ${group.title}`}
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.id]: !collapsed }))}
-          />
-          <Checkbox
-            checked={checked} indeterminate={indeterminate} disabled={ids.length === 0}
-            aria-label={`نمایش گروه ${group.title}`}
-            onChange={(event) => toggleGroupVisibility(group.id, event.target.checked)}
-          />
-          {collapsed ? <FolderOutlined className="layer-group-icon" /> : <FolderOpenOutlined className="layer-group-icon" />}
-          <span className="layer-group-title" title={group.title}>{group.title}</span>
-          <span className="layer-count" title="تعداد تجهیزات قابل نمایش در این گروه">{faNum(groupCount)}</span>
-        </div>
-        {!collapsed ? <div className="layer-group-children">{renderLayerTree(group.id)}</div> : null}
-      </div>
-    );
-  }
-
-  function renderLayerTree(parentGroupId: string | null): React.ReactNode[] {
-    const groups = layerGroups.filter((group) => (group.parentGroupId ?? null) === parentGroupId);
-    const childLayers = layers.filter((layer) => (layer.groupId ?? null) === parentGroupId);
-    return [...groups.map((group) => renderLayerGroup(group)), ...childLayers.map((layer) => renderLayerCard(layer))];
-  }
-
-  if (catalogQuery.isError && !catalog) {
-    return (
-      <div className="map-page">
-        <div className="map-fatal">
-          <Result status="warning" title="دریافت کاتالوگ نقشه ناموفق بود" subTitle={apiErrorMessage(catalogQuery.error, 'ارتباط با سرویس کاتالوگ برقرار نشد')}
-            extra={<Button type="primary" icon={<ReloadOutlined />} onClick={() => { void catalogQuery.refetch(); }}>تلاش دوباره</Button>} />
-        </div>
-      </div>
-    );
-  }
 
   return (
-    <div className="map-page">
-      <div className={`map-workspace${mapSidebarOpen ? '' : ' map-workspace--sidebar-closed'}`}>
-        {/* ---------- Right-side (RTL start) sidebar ---------- */}
-        <aside className={`map-sidebar${mapSidebarOpen ? '' : ' map-sidebar--closed'}`} aria-label="پنل مدیریت نقشه">
-          <div className="map-sidebar-head">
-            <div className="map-sidebar-title-row">
-              <span className="map-sidebar-title">پنل نقشه</span>
-              <Tooltip title="بستن سایدبار نقشه">
-                <Button
-                  type="text" size="small" className="map-sidebar-close" icon={<MenuFoldOutlined />}
-                  aria-label="بستن سایدبار نقشه" onClick={() => toggleMapSidebar(false)}
-                >بستن</Button>
+    <div className="map-page client-map-page">
+      <div className="client-map-layout">
+        <div className="map-main-column">
+          <div className="map-stage">
+            <div className="client-map" ref={mapElRef} aria-label={t('map.title')} />
+            <div className="map-tooltip" ref={tooltipRef} role="tooltip" />
+            {basemapError ? <Alert className="map-floating-alert" type="warning" showIcon title={t('map.basemap.title')} description={language === 'en' ? 'Some basemap tiles could not be loaded.' : 'برخی کاشی‌های نقشه پایه بارگذاری نشدند.'} /> : null}
+
+            <div className="map-tool-rail map-panel-rail" role="toolbar" aria-label={t('map.title')}>
+              {([
+                ['layers', <AppstoreOutlined key="i" />, t('map.panelLayers')],
+                ['basemap', <GlobalOutlined key="i" />, t('map.basemap.title')],
+                ['search', <SearchOutlined key="i" />, t('map.panelSearch')],
+                ['style', <BgColorsOutlined key="i" />, t('map.panelStyle')],
+                ['thematic', <ThunderboltOutlined key="i" />, t('map.panelThematic')],
+                ['profiles', <SaveOutlined key="i" />, t('map.panelProfiles')],
+                ['external', <FolderOpenOutlined key="i" />, t('map.panelExternal')],
+                ['coords', <CompassOutlined key="i" />, t('map.panelCoords')],
+                ['print', <PrinterOutlined key="i" />, t('map.panelPrint')],
+              ] as [PanelKey, React.ReactNode, string][]).map(([key, icon, label]) => (
+                <Tooltip key={key} title={label} placement={language === 'en' ? 'right' : 'left'}>
+                  <Button className="rail-btn" type={panel === key ? 'primary' : 'text'} icon={icon} aria-label={label} aria-pressed={panel === key} onClick={() => choosePanel(key)} />
+                </Tooltip>
+              ))}
+              <span className="rail-sep" />
+              <Tooltip title={t('map.panelEntry')} placement={language === 'en' ? 'right' : 'left'}>
+                <Button className="rail-btn" type={bottomTab === 'entry' ? 'primary' : 'text'} icon={<NodeIndexOutlined />} aria-label={t('map.panelEntry')} aria-pressed={bottomTab === 'entry'} onClick={() => { toggleBottom('entry'); setEntryTool('select'); }} />
+              </Tooltip>
+              <Tooltip title={t('map.panelMonitor')} placement={language === 'en' ? 'right' : 'left'}>
+                <Button className="rail-btn" type={bottomTab === 'monitor' ? 'primary' : 'text'} icon={<AimOutlined />} aria-label={t('map.panelMonitor')} aria-pressed={bottomTab === 'monitor'} onClick={() => { toggleBottom('monitor'); setMonitorTool(null); setMonitorDisplayPersisted((p) => (p.showDefects || p.showIncidents || p.showVisitBases || p.showGps || p.showVisitPolygon) ? p : { ...p, showDefects: true, showIncidents: true }); }} />
               </Tooltip>
             </div>
-            <div className="map-branch-row">
-              <label htmlFor="branch-select" className="map-field-label">نسخه کاری</label>
-              <Select
-                id="branch-select" className="branch-select" value={branchId ?? ''} aria-label="انتخاب نسخه کاری"
-                onChange={(value) => selectBranch(value ? String(value) : null)}
-                options={[
-                  { value: '', label: 'نسخه اصلی (DEFAULT)' },
-                  ...branches.map((b) => ({ value: b.id, label: `${b.name} (بازنگری ${faNum(b.head)})` })),
-                ]}
-                popupMatchSelectWidth={false}
-              />
+
+            <div className="map-tool-rail map-zoom-rail" role="toolbar" aria-label={t('map.title')}>
+              <Tooltip title={t('map.nav.zoomIn')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<ZoomInOutlined />} aria-label={t('map.nav.zoomIn')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) + 1), duration: 180 }); }} /></Tooltip>
+              <Tooltip title={t('map.nav.zoomOut')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<ZoomOutOutlined />} aria-label={t('map.nav.zoomOut')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) - 1), duration: 180 }); }} /></Tooltip>
+              <Tooltip title={t('map.nav.prevView')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<UndoOutlined />} aria-label={t('map.nav.prevView')} disabled={history.index <= 0} onClick={() => goHistory(-1)} /></Tooltip>
+              <Tooltip title={t('map.nav.nextView')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<RedoOutlined />} aria-label={t('map.nav.nextView')} disabled={history.index >= history.items.length - 1} onClick={() => goHistory(1)} /></Tooltip>
+              <Tooltip title={t('map.nav.rectZoom')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" type={rectZoomActive ? 'primary' : 'text'} icon={<BorderOutlined />} aria-label={t('map.nav.rectZoom')} aria-pressed={rectZoomActive} onClick={() => { setMeasureMode(null); setRectZoomActive((v) => !v); }} /></Tooltip>
+              <Tooltip title={t('map.nav.home')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<HomeOutlined />} aria-label={t('map.nav.home')} onClick={() => { if (!fitAllFeatures()) mapRef.current?.getView().animate({ center: fromLonLat(DEFAULT_VIEW.center), zoom: DEFAULT_VIEW.zoom, rotation: 0, duration: 300 }); }} /></Tooltip>
+              <Tooltip title={t('map.nav.overview')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" type={overviewOpen ? 'primary' : 'text'} icon={<GlobalOutlined />} aria-label={t('map.nav.overview')} aria-pressed={overviewOpen} onClick={() => setOverviewOpen((v) => !v)} /></Tooltip>
+              <Tooltip title={t('map.nav.clearTemp')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<ClearOutlined />} aria-label={t('map.nav.clearTemp')} onClick={clearTempGraphics} /></Tooltip>
             </div>
-            {activeBranch ? (
-              <Tag color="green" className="branch-active-tag">نسخه خصوصی فعال: {activeBranch.name}</Tag>
-            ) : canEdit && canEditPrivate ? (
-              <Alert className="map-hint" type="warning" showIcon title="برای درج، ویرایش یا حذف عارضه یک نسخه خصوصی بسازید؛ سپس ابزارهای ترسیم و ویرایش فعال می‌شوند." />
-            ) : (
-              <Alert className="map-hint" type="info" showIcon title="حالت فقط‌خواندنی: برای ویرایش داده‌ها دسترسی لازم را ندارید." />
-            )}
-            {!areasQuery.isLoading && !areasQuery.isError ? (
-              areas.length === 0 ? (
-                <Alert className="map-hint" type="error" showIcon title="هیچ اموری به حساب شما تخصیص نیافته است؛ تجهیزات هیچ اموری نمایش داده نمی‌شود." />
-              ) : null
-            ) : null}
-            {canEditPrivate ? (
-              <Button type="primary" ghost block icon={<PlusOutlined />} onClick={() => { newBranchForm.resetFields(); setNewBranchOpen(true); }}>
-                ایجاد نسخه خصوصی جدید
-              </Button>
-            ) : null}
-            {canCreate && canEditPrivate && canUseTemplates ? (
-              <Button block style={{ marginTop: 8 }} icon={<SaveOutlined />} onClick={openCaptureTemplate}>
-                ثبت قالب ترکیبی از مدل ترسیم‌شده
-              </Button>
-            ) : null}
-          </div>
 
-          <div className="map-sidebar-tabs">
-            <Segmented
-              block value={sidebarTab} onChange={(value) => setSidebarTab(value as 'layers' | 'branches')}
-              options={[{ label: 'لایه‌ها و فرم‌ها', value: 'layers' }, { label: 'نسخه‌های خصوصی', value: 'branches' }]}
-            />
-          </div>
-
-          <div className="map-sidebar-body">
-            {sidebarTab === 'layers' ? (
-              <>
-                {areas.length > 0 ? (
-                  <div className="area-filter">
-                    <div className="area-filter-head">
-                      <span className="area-filter-head-title">امورها</span>
-                      {areas.some((area) => areaVisible[area.id] === false) ? (
-                        <Button type="link" size="small" className="area-filter-reset" onClick={() => { setAreaVisible({}); setAttrEditor(null); setSelectedFeatureId(null); }}>همه روشن</Button>
-                      ) : (
-                        <span className="soft-text">نمایش/پنهان‌سازی تجهیزات هر امور</span>
-                      )}
-                    </div>
-                    <div className="area-filter-list">
-                      {areas.map((area) => {
-                        const total = features.filter((f) => f.properties.areaId === area.id).length;
-                        const checked = areaVisible[area.id] !== false;
-                        return (
-                          <Checkbox
-                            key={area.id} className="area-filter-item" checked={checked}
-                            onChange={(event) => toggleArea(area.id, event.target.checked)}
-                            aria-label={`نمایش تجهیزات ${area.title}`}
-                          >
-                            <span className="area-filter-name" title={`${area.title} (${area.code})`}>{area.title}</span>
-                            <span className="area-filter-code" dir="ltr">{area.code}</span>
-                            <span className="area-filter-count" title="تعداد تجهیزات این امور در نسخه فعال">{faNum(total)}</span>
-                          </Checkbox>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-                {catalogQuery.isLoading ? <div className="center-pad"><Spin /></div> : null}
-                {catalogQuery.isError && catalog ? (
-                  <Alert type="warning" showIcon style={{ marginBottom: 10 }} title="به‌روزرسانی کاتالوگ ناموفق بود؛ آخرین نسخه نمایش داده می‌شود."
-                    action={<Button size="small" onClick={() => { void catalogQuery.refetch(); }}>تلاش دوباره</Button>} />
-                ) : null}
-                {!catalogQuery.isLoading && layers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="لایه‌ای تعریف نشده است" /> : null}
-                <div className="layer-list layer-tree">{renderLayerTree(null)}</div>
-                {layers.length > 0 ? (
-                  <div className="soft-text map-sidebar-note">با انتخاب لایه مقصد و زدن دکمه افزودن در نوار ابزار نقشه، عارضه جدید ترسیم می‌شود. برای مشاهده اطلاعات کامل تجهیز، آیکون i را در نوار ابزار فعال کنید و سپس روی عارضه کلیک کنید؛ جدول کامل داده‌های هر لایه هم از آیکون جدول باز می‌شود.</div>
-                ) : null}
-              </>
-            ) : (
-              <>
-                {!canEditPrivate ? <Alert type="info" showIcon title="شما دسترسی مدیریت نسخه‌های خصوصی را ندارید." /> : null}
-                {canEditPrivate && branchesQuery.isLoading ? <div className="center-pad"><Spin /></div> : null}
-                {canEditPrivate && branchesQuery.isError ? (
-                  <Alert type="error" showIcon title="دریافت نسخه‌های خصوصی ناموفق بود" description={apiErrorMessage(branchesQuery.error)}
-                    action={<Button size="small" onClick={() => { void branchesQuery.refetch(); }}>تلاش دوباره</Button>} />
-                ) : null}
-                {canEditPrivate && !branchesQuery.isLoading && branches.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="نسخه خصوصی بازی ندارید؛ با دکمه بالا یکی ایجاد کنید." />
-                ) : null}
-                {canEditPrivate ? branches.map((branch) => {
-                  const isActive = branchId === branch.id;
-                  return (
-                    <div key={branch.id} className={`branch-item${isActive ? ' branch-item--active' : ''}`}>
-                      <div className="branch-item-head">
-                        <PartitionOutlined />
-                        <strong className="branch-name" title={branch.name}>{branch.name}</strong>
-                        {isActive ? <Tag color="green">فعال</Tag> : <Tag>{branchStateLabel(branch.state)}</Tag>}
-                      </div>
-                      <div className="branch-item-meta">
-                        <span>پایه: بازنگری {faNum(branch.baseRevision)}</span>
-                        <span>آخرین تغییر: بازنگری {faNum(branch.head)}</span>
-                        <span>ایجاد: {formatJalali(branch.createdAtUtc, false)}</span>
-                      </div>
-                      <div className="branch-item-actions">
-                        {!isActive ? (
-                          <Button size="small" type="primary" ghost onClick={() => selectBranch(branch.id)}>انتخاب این نسخه</Button>
-                        ) : null}
-                        <Popconfirm
-                          title="حذف (رها کردن) نسخه خصوصی"
-                          description={<span>نسخه «<strong>{branch.name}</strong>» و همه تغییرات ذخیره‌نشده آن حذف می‌شود. ادامه می‌دهید؟</span>}
-                          okText="حذف نسخه" cancelText="انصراف" okButtonProps={{ danger: true, loading: deletingBranchId === branch.id }}
-                          onConfirm={() => removeBranch(branch)}
-                        >
-                          <Button size="small" danger icon={<DeleteOutlined />} loading={deletingBranchId === branch.id}>حذف / رها کردن</Button>
-                        </Popconfirm>
-                      </div>
-                    </div>
-                  );
-                }) : null}
-                {canEditPrivate ? (
-                  <div className="soft-text map-sidebar-note">هر نسخه خصوصی فقط برای شما قابل مشاهده است. پس از پایان ویرایش، ابتدا «Reconcile» را اجرا کنید تا تعارض‌ها مشخص شوند و سپس نسخه را ثبت (Post) کنید.</div>
-                ) : null}
-              </>
-            )}
-          </div>
-        </aside>
-
-        {/* ---------- Map + toolbar + feature panel ---------- */}
-        <section className="map-main" aria-label="نقشه تعاملی" ref={mapMainRef}>
-          <div className="map-toolbar" role="toolbar" aria-label="نوار ابزار نقشه">
-            <Tooltip title={mapSidebarOpen ? 'بستن پنل لایه‌ها و امور' : 'باز کردن پنل لایه‌ها و امور'}>
-              <Button
-                className="toolbar-icon-btn" icon={mapSidebarOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
-                aria-label={mapSidebarOpen ? 'بستن پنل لایه‌ها و امور' : 'باز کردن پنل لایه‌ها و امور'}
-                onClick={() => toggleMapSidebar()}
-              />
-            </Tooltip>
-            <Tooltip title={`نقشه پایه: ${selectedBasemap?.title ?? 'بدون پس‌زمینه'}`}>
-              <Button
-                className="toolbar-icon-btn" aria-label="نقشه پایه" aria-haspopup="dialog" aria-expanded={basemapPanelOpen}
-                type={basemapPanelOpen ? 'primary' : 'default'} icon={<GlobalOutlined />}
-                loading={basemapsQuery.isLoading && !basemapsQuery.data} onClick={() => setBasemapPanelOpen(true)}
-              />
-            </Tooltip>
-            {canPrint ? (
-              <Tooltip title="چاپ نقشه (قرارداد چاپ)">
-                <Button className="toolbar-icon-btn" aria-label="چاپ نقشه" icon={<PrinterOutlined />} loading={printLoading} onClick={() => { void requestPrint(false); }} />
-              </Tooltip>
-            ) : null}
-
-            <Popover
-              open={toolbarPanel === 'export'} onOpenChange={(open) => setToolbarPanel(open ? 'export' : null)}
-              trigger="click" placement="bottomRight" title="خروجی داده"
-              content={
-                <div className="toolbar-popover export-popover">
-                  <span className="map-field-label" id="map-export-format-label">فرمت خروجی</span>
-                  <Radio.Group
-                    aria-labelledby="map-export-format-label" className="export-format-radio"
-                    value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
-                  >
-                    {EXPORT_FORMATS.map((option) => (
-                      <Radio key={option.value} value={option.value}>{EXPORT_FORMAT_SHORT_LABELS[option.value]}</Radio>
-                    ))}
-                  </Radio.Group>
-                  <Button type="primary" icon={<CloudDownloadOutlined />} loading={networkExporting} onClick={() => { void downloadNetworkExport(); }}>
-                    دانلود خروجی کل شبکه
-                  </Button>
-                  <Button type={regionDrawMode ? 'primary' : 'default'} icon={<AimOutlined />} onClick={startRegionExportDraw}>
-                    رسم پلیگون و خروجی محدوده
-                  </Button>
-                  <div className="soft-text toolbar-popover-hint">
-                    «خروجی کل شبکه» همه لایه‌ها و تجهیزات امور قابل دسترسی شما را در یک فایل می‌گیرد. با رسم پلیگون، فقط تجهیزات داخل (یا متقاطع با) محدوده خروجی گرفته می‌شود.
-                  </div>
-                </div>
-              }
-            >
-              <Tooltip title={regionDrawMode ? 'در حال ترسیم محدوده خروجی' : 'خروجی داده — کل شبکه یا محدوده ترسیمی'}>
-                <Button
-                  className="toolbar-icon-btn" aria-label="خروجی داده" aria-haspopup="dialog" aria-expanded={toolbarPanel === 'export'}
-                  type={toolbarPanel === 'export' || regionDrawMode || regionGeometry ? 'primary' : 'default'}
-                  icon={<CloudDownloadOutlined />}
-                />
-              </Tooltip>
-            </Popover>
-
-            <Popover
-              open={toolbarPanel === 'measure'} onOpenChange={(open) => setToolbarPanel(open ? 'measure' : null)}
-              trigger="click" placement="bottomRight" title="اندازه‌گیری"
-              content={
-                <div className="toolbar-popover">
-                  <Button type={measureKind === 'LineString' ? 'primary' : 'default'} icon={<ColumnWidthOutlined />} onClick={() => startMeasure('LineString')}>فاصله</Button>
-                  <Button type={measureKind === 'Polygon' ? 'primary' : 'default'} icon={<ColumnWidthOutlined />} onClick={() => startMeasure('Polygon')}>مساحت</Button>
-                  {measureResult ? <Alert type="success" showIcon title={measureResult} style={{ padding: '6px 10px' }} /> : null}
-                  {measureKind || measureResult ? <Button danger onClick={clearMeasurement}>پاک کردن اندازه‌گیری</Button> : null}
-                  <div className="soft-text toolbar-popover-hint">نتیجه اندازه‌گیری فقط روی نقشه نمایش داده می‌شود و ذخیره نمی‌شود.</div>
-                </div>
-              }
-            >
-              <Tooltip title={measureKind ? (measureKind === 'LineString' ? 'اندازه‌گیری فاصله فعال است' : 'اندازه‌گیری مساحت فعال است') : 'اندازه‌گیری فاصله/مساحت'}>
-                <Button className="toolbar-icon-btn" aria-label="اندازه‌گیری" aria-haspopup="dialog" type={measureKind ? 'primary' : 'default'} icon={<ColumnWidthOutlined />} />
-              </Tooltip>
-            </Popover>
-
-            <Tooltip title={snapEnabled ? 'چسبیدن (Snap) فعال است' : 'چسبیدن (Snap) غیرفعال است'}>
-              <Button
-                className="toolbar-icon-btn" aria-label="چسبیدن (Snap)" aria-pressed={snapEnabled} type={snapEnabled ? 'primary' : 'default'}
-                icon={<PushpinOutlined />} onClick={() => setSnapEnabled((value) => !value)}
-              />
-            </Tooltip>
-
-            <Tooltip title={infoMode ? 'ابزار اطلاعات عارضه فعال است — روی عارضه کلیک کنید' : 'ابزار اطلاعات عارضه (i) — نمایش اطلاعات تجهیز در پنجره'}>
-              <Button
-                className="toolbar-icon-btn" aria-label="ابزار اطلاعات عارضه" aria-pressed={infoMode} type={infoMode ? 'primary' : 'default'}
-                icon={<InfoCircleOutlined />} onClick={toggleInfoMode}
-              />
-            </Tooltip>
-
-            <span className="toolbar-sep" aria-hidden="true" />
-
-            <div className="map-toolbar-group map-toolbar-group--grow">
-              {canEdit && canEditPrivate && canCreate && !editGeomMode && !activeBranch ? (
-                <Tooltip title="شروع ویرایش — ساخت نسخه خصوصی و فعال‌سازی ابزارهای درج و ویرایش">
-                  <Button className="toolbar-icon-btn" type="primary" aria-label="شروع ویرایش" icon={<EditOutlined />} onClick={() => { newBranchForm.resetFields(); setNewBranchOpen(true); }} />
-                </Tooltip>
-              ) : null}
-              {canEdit && canEditPrivate && canCreate && !editGeomMode && activeBranch ? (
-                <Tooltip title={drawMode ? 'لغو ترسیم' : drawDisabledReason || drawButtonText}>
-                  <Button
-                    className="toolbar-icon-btn" aria-label={drawButtonText} type={drawMode ? 'primary' : 'default'} danger={!!drawMode}
-                    icon={drawMode ? <StopOutlined /> : <PlusOutlined />} disabled={!drawMode && !canCreateNow} onClick={toggleDraw}
-                  />
-                </Tooltip>
-              ) : null}
-              {canEdit && canEditPrivate && canCreate && !editGeomMode && activeBranch ? (
-                <Tooltip title={bulkMode ? 'در حال درج گروهی؛ برای ثبت از نوار بالای نقشه استفاده کنید' : 'درج گروهی — ترسیم چند هندسه پیاپی و ثبت با قالب/مشخصات مشترک'}>
-                  <Button
-                    className="toolbar-icon-btn" aria-label="درج گروهی" type={bulkMode ? 'primary' : 'default'}
-                    icon={<InsertRowBelowOutlined />} disabled={bulkMode} onClick={startBulk}
-                  />
-                </Tooltip>
-              ) : null}
-              {editGeomMode ? (
+            <div className="map-live-coords" aria-label={t('map.coords.live')}>
+              <span className="live-dot" />
+              {liveCoords ? (
                 <>
-                  <Tooltip title="ذخیره هندسه"><Button className="toolbar-icon-btn" type="primary" aria-label="ذخیره هندسه" icon={<SaveOutlined />} loading={mutationBusy} onClick={() => { void saveGeometry(); }} /></Tooltip>
-                  <Tooltip title="انصراف از ویرایش"><Button className="toolbar-icon-btn" aria-label="انصراف از ویرایش" icon={<CloseOutlined />} disabled={mutationBusy} onClick={cancelGeometryEdit} /></Tooltip>
+                  <span dir="ltr">{liveCoords[1].toFixed(5)}° , {liveCoords[0].toFixed(5)}°</span>
+                  <button type="button" onClick={() => { setConvertFrom('wgs84'); setConvertX(liveCoords[0].toFixed(6)); setConvertY(liveCoords[1].toFixed(6)); choosePanel('coords'); }}>{t('map.panelCoords')}</button>
+                </>
+              ) : <span>{t('map.identifyHint')}</span>}
+              {measureText ? <Tag className="live-measure" color="gold">{measureText}</Tag> : null}
+            </div>
+
+            {selectedBasemap ? <div className="basemap-attribution">{selectedBasemap.attribution}</div> : null}
+
+            {identify && identifyFeature && identifyLayer ? (
+              <div className="map-popup identify-popup" role="dialog" aria-label={t('map.popup.title')} style={{ left: Math.min(identify.pixel[0] + 14, 760), top: Math.min(identify.pixel[1] + 14, 380) }}>
+                <div className="popup-head">
+                  <span className="popup-symbol" style={{ background: styleColor({ ...(identifyLayer.style ?? {}), ...(layerPrefs[identifyLayer.id]?.style ?? {}) }) }} />
+                  <div><strong dir="ltr">{identifyFeature.properties.businessCode}</strong><small>{identifyLayer.title}</small></div>
+                  <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t('common.close')} onClick={() => { setIdentify(null); setSelectedFeatureId(null); }} />
+                </div>
+                <div className="popup-body">
+                  <div className="popup-meta"><Tag>{identifyType?.title ?? identifyFeature.properties.typeCode}</Tag><Tag color="green">{identifyFeature.properties.state}</Tag>{identifyFeature.properties.areaTitle ? <Tag>{identifyFeature.properties.areaTitle}</Tag> : null}</div>
+                  {(identifyType?.schema?.fields ?? []).slice(0, 6).map((field) => {
+                    const raw = identifyFeature.properties.attrs?.[field.key];
+                    if (raw === null || raw === undefined || raw === '') return null;
+                    const display = field.enumValues?.find((v) => v.code === raw)?.title ?? (typeof raw === 'boolean' ? (raw ? t('common.yes') : t('common.no')) : String(raw));
+                    return <div className="popup-row" key={field.key}><span>{field.title}</span><strong>{display}{field.unit ? ` ${field.unit}` : ''}</strong></div>;
+                  })}
+                  {Object.entries(identifyFeature.properties.attrs ?? {}).filter(([k]) => !(identifyType?.schema?.fields ?? []).some((f) => f.key === k)).slice(0, 3).map(([k, v]) => (
+                    <div className="popup-row" key={k}><span>{k}</span><strong>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</strong></div>
+                  ))}
+                </div>
+                <div className="popup-actions">
+                  <Button size="small" icon={<AimOutlined />} onClick={() => { fitFeatureIds([identifyFeature.id], 17, 300); }}>{t('map.popup.zoom')}</Button>
+                  <Button size="small" type="primary" icon={<FileTextOutlined />} onClick={() => setDetailOpen(true)}>{t('map.popup.more')}</Button>
+                </div>
+              </div>
+            ) : null}
+
+            {monitorPopup && (popupDefect || popupIncident || popupBase) ? (
+              <div className="map-popup monitor-popup" role="dialog" aria-label={t('map.monitor.defectDetails')} style={{ left: Math.min((monitorPopup.pixel?.[0] ?? 260) + 14, 760), top: Math.min((monitorPopup.pixel?.[1] ?? 160) + 14, 360) }}>
+                <div className="popup-head">
+                  <span className="popup-symbol" style={{ background: popupIncident ? '#b91c1c' : popupDefect ? '#dc2626' : '#0f766e' }} />
+                  <div>
+                    <strong dir="ltr">{popupIncident?.code ?? popupDefect?.code ?? popupBase?.id}</strong>
+                    <small>{popupIncident ? t('map.monitor.incidentDetails') : popupDefect ? t('map.monitor.defectDetails') : t('map.monitor.baseDetails')}</small>
+                  </div>
+                  <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t('common.close')} onClick={() => setMonitorPopup(null)} />
+                </div>
+                {popupDefect ? <div className="popup-body">
+                  <h4>{language === 'en' ? popupDefect.titleEn : popupDefect.title}</h4>
+                  <div className="popup-meta"><Tag color={popupDefect.severity === 'critical' ? 'red' : popupDefect.severity === 'major' ? 'orange' : 'blue'}>{t(`map.monitor.${popupDefect.severity}`)}</Tag><Tag>{t(`map.monitor.${popupDefect.status}`)}</Tag><Tag>{popupDefect.area}</Tag></div>
+                  <p>{language === 'en' ? popupDefect.descriptionEn : popupDefect.description}</p>
+                  <div className="popup-row"><span>{t('map.monitor.coords')}</span><strong dir="ltr">{popupDefect.lat.toFixed(5)}, {popupDefect.lon.toFixed(5)}</strong></div>
+                  <div className="popup-row"><span>{t('map.monitor.reported')}</span><strong>{formatDateTime(popupDefect.reportedAtUtc, language)}</strong></div>
+                </div> : null}
+                {popupIncident ? <div className="popup-body">
+                  <h4>{language === 'en' ? popupIncident.titleEn : popupIncident.title}</h4>
+                  <div className="popup-meta"><Tag color={popupIncident.severity === 'critical' ? 'red' : 'orange'}>{t(`map.monitor.${popupIncident.severity}`)}</Tag><Tag>{t(`map.monitor.${popupIncident.status}`)}</Tag><Tag>{popupIncident.type}</Tag></div>
+                  <p>{language === 'en' ? popupIncident.descriptionEn : popupIncident.description}</p>
+                  <div className="popup-row"><span>{t('map.monitor.actions')}</span><strong>{language === 'en' ? popupIncident.actionsEn : popupIncident.actions}</strong></div>
+                  <div className="popup-actions"><Button size="small" type="primary" icon={<PrinterOutlined />} onClick={() => printIncident(popupIncident)}>{t('map.monitor.printIncident')}</Button></div>
+                </div> : null}
+                {popupBase ? <div className="popup-body">
+                  <h4>{language === 'en' ? popupBase.titleEn : popupBase.title}</h4>
+                  <div className="popup-row"><span>{t('map.monitor.progress')}</span><strong>{popupBase.progress}%</strong></div>
+                  <div className="progress-track"><span style={{ width: `${popupBase.progress}%` }} /></div>
+                  <div className="popup-row"><span>{t('map.monitor.visits')}</span><strong>{popupBase.completedVisits} / {popupBase.plannedVisits}</strong></div>
+                  <div className="popup-row"><span>{t('map.monitor.team')}</span><strong>{popupBase.team}</strong></div>
+                </div> : null}
+              </div>
+            ) : null}
+
+            {measureMode ? <div className="map-mode-banner"><ColumnWidthOutlined /> {t('map.measure.title')} · {measureMode === 'location' ? t('map.measure.location') : measureMode === 'distance' ? t('map.measure.distance') : t('map.measure.area')} — {t('map.measure.clickHint')}</div> : null}
+
+            <div className="quick-search-wrap">
+              <div className="quick-search">
+                <SearchOutlined />
+                <input
+                  ref={(el) => { void el; }}
+                  dir="auto" value={quickQuery} aria-label={t('map.search.quick')} placeholder={t('map.search.quick')}
+                  onChange={(event) => setQuickQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); runQuickSearch(); } if (event.key === 'Escape') { setQuickQuery(''); } }}
+                />
+                <Button type="primary" size="small" icon={<SendOutlined />} aria-label={t('map.search.quick')} onClick={() => runQuickSearch()}>{t('common.search')}</Button>
+              </div>
+              {quickQuery.trim().length >= 2 && quickMatches.length > 0 ? (
+                <div className="quick-results" role="listbox" aria-label={t('map.search.results')}>
+                  {quickMatches.map((f) => (
+                    <button key={f.id} type="button" role="option" className="quick-result-row" onClick={() => {
+                      setQuickQuery('');
+                      setSearchMode('query'); setSearchResultIds([f.id]); setSearchSummary(`${t('map.search.quick')} ${f.properties.businessCode}`); setBottomTab(null);
+                      setSelectedFeatureId(f.id); setSearchDisplay('items'); fitFeatureIds([f.id], 16, 300);
+                      const fs = featureMapRef.current.get(f.id); const c = fs ? featureCenter3857(fs) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null;
+                      setIdentify({ featureId: f.id, pixel: (p as [number, number]) ?? [360, 160] });
+                    }}>
+                      <strong dir="ltr">{f.properties.businessCode}</strong><span>{layerById.get(f.properties.layerId)?.title}</span><small>{f.properties.areaTitle}</small>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {catalogQuery.isLoading || featuresQuery.isLoading ? <div className="map-loading"><Spin /><span>{t('common.loading')}</span></div> : null}
+            {catalogQuery.isError && !catalog ? (
+              <div className="map-fatal"><Result status="warning" title={t('map.loadError')} subTitle={apiErrorMessage(catalogQuery.error, t('sessionErrorSub'))} extra={<Button type="primary" icon={<ReloadOutlined />} onClick={() => { void catalogQuery.refetch(); }}>{t('common.retry')}</Button>} /></div>
+            ) : null}
+          </div>
+
+          {bottomTab ? (
+            <section className={`map-bottom-dock bottom-dock--${bottomTab}`} aria-label={bottomTab === 'entry' ? t('map.entry.title') : bottomTab === 'monitor' ? t('map.monitor.title') : t('map.search.results')}>
+              <div className="dock-head">
+                <div className="dock-tabs">
+                  <button type="button" className={bottomTab === 'entry' ? 'active' : ''} onClick={() => setBottomTab('entry')}><NodeIndexOutlined /> {t('map.entry.title')}</button>
+                  <button type="button" className={bottomTab === 'monitor' ? 'active' : ''} onClick={() => setBottomTab('monitor')}><AimOutlined /> {t('map.monitor.title')}</button>
+                  <button type="button" className={bottomTab === 'results' ? 'active' : ''} onClick={() => setBottomTab('results')}><TableOutlined /> {t('map.search.results')} {searchResultIds ? <span className="dock-count">{searchResultFeatures.length}</span> : null}</button>
+                </div>
+                <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t('common.close')} onClick={() => { setBottomTab(null); setMonitorTool(null); setEntryTool('select'); }} />
+              </div>
+
+              {bottomTab === 'entry' ? (
+                <div className="dock-body entry-dock">
+                  <div className="dock-toolbar">
+                    <div className="dock-group">
+                      <span className="dock-label">{t('map.entry.select')}</span>
+                      {([
+                        ['select', <NodeIndexOutlined key="i" />, t('map.entry.select')], ['Point', <PushpinOutlined key="i" />, t('map.entry.point')], ['LineString', <MinusOutlined key="i" />, t('map.entry.line')],
+                        ['Polygon', <BorderOutlined key="i" />, t('map.entry.polygon')], ['Rectangle', <BorderOutlined key="i" />, t('map.entry.rectangle')], ['Circle', <CompassOutlined key="i" />, t('map.entry.circle')],
+                        ['PointOnLine', <AimOutlined key="i" />, t('map.entry.pointOnLine')],
+                      ] as [EntryTool, React.ReactNode, string][]).map(([tool, icon, label]) => (
+                        <Button key={tool} size="small" icon={icon} type={entryTool === tool ? 'primary' : 'default'} disabled={scaleLockedNow && tool !== 'select'} onClick={() => chooseEntryTool(tool)} aria-pressed={entryTool === tool} aria-label={label}>{label}</Button>
+                      ))}
+                    </div>
+                    <div className="dock-group">
+                      <span className="dock-label">{t('map.entry.ortho')}</span>
+                      <Segmented size="small" value={orthoMode} onChange={(v) => setOrthoMode(v as any)} options={[{ value: 'free', label: t('map.entry.orthoFree') }, { value: 'horizontal', label: t('map.entry.horizontal') }, { value: 'vertical', label: t('map.entry.vertical') }]} />
+                      <Checkbox checked={snapEnabled} onChange={(e) => setSnapEnabled(e.target.checked)}>{t('map.entry.snap')}</Checkbox>
+                      <Checkbox checked={scaleLock.enabled} onChange={(e) => setScaleLock((p) => ({ ...p, enabled: e.target.checked }))}>{t('map.entry.scaleLock')}</Checkbox>
+                      {scaleLock.enabled ? <>
+                        <InputNumber size="small" min={2} max={22} value={scaleLock.minZoom} aria-label={t('map.entry.minZoom')} onChange={(v) => setScaleLock((p) => ({ ...p, minZoom: Number(v ?? 2) }))} />
+                        <span className="dock-sep">–</span>
+                        <InputNumber size="small" min={2} max={22} value={scaleLock.maxZoom} aria-label={t('map.entry.maxZoom')} onChange={(v) => setScaleLock((p) => ({ ...p, maxZoom: Number(v ?? 22) }))} />
+                      </> : null}
+                    </div>
+                  </div>
+                  {scaleLockedNow ? <Alert className="dock-alert" type="warning" showIcon title={t('map.entry.locked', { min: scaleLock.minZoom, max: scaleLock.maxZoom })} /> : null}
+                  <div className="dock-toolbar entry-edit-row">
+                    <Button size="small" icon={<UndoOutlined />} disabled={draftHistory.past.length === 0} onClick={undoDrafts}>{t('map.entry.undo')}</Button>
+                    <Button size="small" icon={<RedoOutlined />} disabled={draftHistory.future.length === 0} onClick={redoDrafts}>{t('map.entry.redo')}</Button>
+                    <Button size="small" type={entryTool === 'editVertex' ? 'primary' : 'default'} icon={<NodeIndexOutlined />} disabled={scaleLockedNow || selectedDraftIds.length === 0} onClick={() => chooseEntryTool('editVertex')}>{t('map.entry.vertexEdit')}</Button>
+                    <Button size="small" type={entryTool === 'move' ? 'primary' : 'default'} icon={<NodeIndexOutlined />} disabled={scaleLockedNow || selectedDraftIds.length === 0} onClick={() => chooseEntryTool('move')}>{t('map.entry.move')}</Button>
+                    <span className="dock-sep" />
+                    <InputNumber size="small" value={angleInput} onChange={(v) => setAngleInput(Number(v ?? 0))} aria-label={t('map.entry.angle')} style={{ width: 72 }} />
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={rotateSelected}>{t('map.entry.rotate')}</Button>
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={applySymbolAngle}>{t('map.entry.symbolAngle')}</Button>
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={alignSymbolAngle}>{t('map.entry.align')}</Button>
+                    <span className="dock-sep" />
+                    <InputNumber size="small" addonAfter="m" min={-5000} max={5000} value={offsetMeters} aria-label={t('map.entry.offsetMeters')} onChange={(v) => setOffsetMeters(Number(v ?? 0))} style={{ width: 108 }} />
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={() => offsetSelected('left')}>{t('map.entry.offsetLeft')}</Button>
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={() => offsetSelected('right')}>{t('map.entry.offsetRight')}</Button>
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={() => offsetSelected('both')}>{t('map.entry.offsetBoth')}</Button>
+                    <Button size="small" danger disabled={selectedDraftIds.length < 2} onClick={mergeSelected}>{t('map.entry.merge')}</Button>
+                    <span className="dock-sep" />
+                    <Button size="small" icon={<CopyOutlined />} disabled={selectedDraftIds.length === 0} onClick={copySelected}>{t('map.entry.copySelected')}</Button>
+                    <InputNumber size="small" addonBefore="ΔX" addonAfter="m" value={moveDx} onChange={(v) => setMoveDx(Number(v ?? 0))} style={{ width: 128 }} />
+                    <InputNumber size="small" addonBefore="ΔY" addonAfter="m" value={moveDy} onChange={(v) => setMoveDy(Number(v ?? 0))} style={{ width: 128 }} />
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={moveSelected}>{t('map.entry.applyMove')}</Button>
+                    <span className="dock-sep" />
+                    <span className="dock-label">{t('map.entry.pattern')}</span>
+                    <InputNumber size="small" min={1} max={20} value={patternRows} onChange={(v) => setPatternRows(Number(v ?? 1))} aria-label={t('map.entry.rows')} style={{ width: 60 }} />
+                    <span className="dock-sep">×</span>
+                    <InputNumber size="small" min={1} max={20} value={patternCols} onChange={(v) => setPatternCols(Number(v ?? 1))} aria-label={t('map.entry.cols')} style={{ width: 60 }} />
+                    <InputNumber size="small" addonAfter="m" value={patternDx} onChange={(v) => setPatternDx(Number(v ?? 0))} aria-label={t('map.entry.spacingX')} style={{ width: 102 }} />
+                    <InputNumber size="small" addonAfter="m" value={patternDy} onChange={(v) => setPatternDy(Number(v ?? 0))} aria-label={t('map.entry.spacingY')} style={{ width: 102 }} />
+                    <Button size="small" disabled={selectedDraftIds.length === 0} onClick={applyPattern}>{t('map.entry.applyPattern')}</Button>
+                    <Button size="small" icon={<DeleteOutlined />} disabled={drafts.length === 0} onClick={clearQueue}>{t('map.entry.clearQueue')}</Button>
+                  </div>
+                  <div className="draft-queue" aria-label={t('map.entry.queue')}>
+                    <div className="draft-queue-head">
+                      <strong>{t('map.entry.queue')}</strong>
+                      <span>{drafts.length} · {t('map.entry.selectedCount', { count: selectedDraftIds.length })}</span>
+                      <span className="draft-legend"><i style={{ background: DRAFT_COLORS.new }} />{t('map.entry.new')}<i style={{ background: DRAFT_COLORS.edited }} />{t('map.entry.edited')}<i style={{ background: DRAFT_COLORS.merged }} />{t('map.entry.merged')}</span>
+                      {entryTool !== 'select' ? <Tag color="blue">{t('map.entry.modeHint')}</Tag> : null}
+                    </div>
+                    {drafts.length === 0 ? <div className="draft-empty">{t('map.entry.emptyQueue')} — {t('map.entry.hint')}</div> : (
+                      <div className="draft-cards">
+                        {drafts.map((draft) => {
+                          const selected = selectedDraftIds.includes(draft.id);
+                          return (
+                            <div key={draft.id} className={`draft-card draft-card--${draft.changeType}${selected ? ' selected' : ''}`} onClick={() => setSelectedDraftIds([draft.id])}>
+                              <Checkbox checked={selected} onClick={(e) => e.stopPropagation()} onChange={(e) => setSelectedDraftIds((prev) => e.target.checked ? (prev.includes(draft.id) ? prev : [...prev, draft.id]) : prev.filter((id) => id !== draft.id))} aria-label={draft.name} />
+                              <span className="draft-dot" style={{ background: DRAFT_COLORS[draft.changeType] }} />
+                              <span className="draft-name">{draft.name}<small>{draft.geometry.type}</small></span>
+                              <Tag color={draft.changeType === 'new' ? 'green' : draft.changeType === 'edited' ? 'orange' : 'purple'}>{t(`map.entry.${draft.changeType}`)}</Tag>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {bottomTab === 'results' ? (
+                <div className="dock-body results-dock">
+                  <div className="dock-toolbar">
+                    <strong>{t('map.search.results')}</strong>
+                    <span className="result-summary">{searchSummary ?? t('map.search.resultCount', { count: searchResultFeatures.length })}</span>
+                    <span className="dock-sep" />
+                    <span className="dock-label">{t('map.search.results')}:</span>
+                    <Segmented size="small" value={searchDisplay} onChange={(v) => setSearchDisplay(v as 'items' | 'clusters')} options={[{ value: 'items', label: t('map.search.displayItems') }, { value: 'clusters', label: t('map.search.displayClusters') }]} />
+                    <Button size="small" danger icon={<DeleteOutlined />} onClick={clearSearch}>{t('map.search.clear')}</Button>
+                    <span className="dock-note">{searchMode === 'filter' ? t('map.search.filterActive') : t('map.search.queryActive')}</span>
+                  </div>
+                  <div className="dock-scroll">
+                    <Table<GeoFeature>
+                      size="small" rowKey="id" pagination={{ pageSize: 6, hideOnSinglePage: true, size: 'small' }} scroll={{ x: 760, y: 190 }}
+                      dataSource={searchResultFeatures} locale={{ emptyText: t('map.search.noResults') }}
+                      onRow={(record) => ({ onClick: () => selectSearchRow(record.id), className: selectedFeatureId === record.id ? 'row-selected' : '' })}
+                      columns={[
+                        { title: t('common.code'), dataIndex: ['properties', 'businessCode'], key: 'code', width: 120, render: (v: string) => <strong dir="ltr">{v}</strong> },
+                        { title: t('common.layer'), key: 'layer', width: 160, render: (_: unknown, r: GeoFeature) => layerById.get(r.properties.layerId)?.title ?? r.properties.layerCode },
+                        { title: t('common.type'), key: 'type', width: 130, render: (_: unknown, r: GeoFeature) => typeById.get(r.properties.typeId)?.title ?? r.properties.typeCode },
+                        { title: t('common.area'), key: 'area', width: 150, render: (_: unknown, r: GeoFeature) => r.properties.areaTitle ?? '—' },
+                        { title: t('common.status'), key: 'state', width: 90, render: (_: unknown, r: GeoFeature) => <Tag color="green">{r.properties.state}</Tag> },
+                        { title: t('map.popup.title'), key: 'attrs', render: (_: unknown, r: GeoFeature) => Object.entries(r.properties.attrs ?? {}).slice(0, 4).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join(' · ') || '—' },
+                      ]}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {bottomTab === 'monitor' ? (
+                <div className="dock-body monitor-dock">
+                  <div className="dock-toolbar">
+                    <Checkbox checked={monitorDisplay.showDefects} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, showDefects: e.target.checked }))}>{t('map.monitor.defects')}</Checkbox>
+                    <Segmented size="small" value={monitorDisplay.defectMode} onChange={(v) => setMonitorDisplayPersisted((p) => ({ ...p, defectMode: v as DefectDisplayMode }))} options={[{ value: 'list', label: t('map.monitor.list') }, { value: 'cluster', label: t('map.monitor.cluster') }, { value: 'heat', label: t('map.monitor.heat') }]} />
+                    <Checkbox checked={monitorDisplay.showIncidents} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, showIncidents: e.target.checked }))}>{t('map.monitor.incidents')}</Checkbox>
+                    <Segmented size="small" value={monitorDisplay.incidentMode} onChange={(v) => setMonitorDisplayPersisted((p) => ({ ...p, incidentMode: v as 'items' | 'cluster' }))} options={[{ value: 'items', label: t('map.monitor.items') }, { value: 'cluster', label: t('map.monitor.cluster') }]} />
+                    <Checkbox checked={monitorDisplay.showVisitBases} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, showVisitBases: e.target.checked }))}>{t('map.monitor.visitBases')}</Checkbox>
+                    <Checkbox checked={monitorDisplay.showGps} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, showGps: e.target.checked }))}>{t('map.monitor.gps')}</Checkbox>
+                    <Checkbox checked={monitorDisplay.showVisitPolygon} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, showVisitPolygon: e.target.checked }))}>{t('map.monitor.visitPolygon')}</Checkbox>
+                    <Checkbox checked={monitorDisplay.spatialDefectFilter} disabled={!monitoring.visitPolygon} onChange={(e) => setMonitorDisplayPersisted((p) => ({ ...p, spatialDefectFilter: e.target.checked }))}>{t('map.monitor.spatialFilter')}</Checkbox>
+                  </div>
+                  <div className="dock-toolbar">
+                    <Button size="small" type={monitorTool === 'drawVisit' ? 'primary' : 'default'} icon={<BorderOutlined />} onClick={() => { setMonitorTool((prev) => prev === 'drawVisit' ? null : 'drawVisit'); setEntryTool('select'); }}>{t('map.monitor.drawVisit')}</Button>
+                    <Button size="small" icon={<ClearOutlined />} disabled={!monitoring.visitPolygon} onClick={() => { setMonitoring((p) => ({ ...p, visitPolygon: null })); setMonitorDisplayPersisted((p) => ({ ...p, spatialDefectFilter: false })); }}>{t('map.monitor.clearVisit')}</Button>
+                    <span className="dock-sep" />
+                    <Button size="small" type={monitorTool === 'drawGps' ? 'primary' : 'default'} icon={<NodeIndexOutlined />} onClick={() => { setMonitorTool((prev) => prev === 'drawGps' ? null : 'drawGps'); setEntryTool('select'); }}>{t('map.monitor.drawGps')}</Button>
+                    <Button size="small" type={gpsTracking ? 'primary' : 'default'} icon={<EnvironmentOutlined />} onClick={startGpsTracking}>{t('map.monitor.gpsTrack')}</Button>
+                    <Button size="small" icon={<DeleteOutlined />} onClick={() => { stopGpsTracking(); setMonitoring((p) => ({ ...p, gpsRoute: [] })); }}>{t('map.monitor.clearGps')}</Button>
+                    <span className="dock-sep" />
+                    <Button size="small" icon={<DownloadOutlined />} onClick={exportMobile}>{t('map.monitor.mobileExport')}</Button>
+                    <span className="dock-note">{monitorDisplay.defectMode === 'heat' ? t('map.monitor.heatHint') : monitorTool ? t('map.monitor.drawHint') : t('map.monitor.mobileDesc')}</span>
+                  </div>
+                  <div className="monitor-lists">
+                    <div className="monitor-list">
+                      <h5>{t('map.monitor.defects')} <Tag color="red">{visibleDefects.length}</Tag></h5>
+                      {visibleDefects.length === 0 ? <div className="dock-note">{t('map.monitor.noDefects')}</div> : visibleDefects.map((d) => (
+                        <button key={d.id} type="button" className={`monitor-row severity-${d.severity}${monitorPopup?.kind === 'defect' && monitorPopup.id === d.id ? ' active' : ''}`} onClick={() => selectMonitor('defect', d.id)}>
+                          <span className="monitor-dot" /><span className="monitor-row-main"><strong>{language === 'en' ? d.titleEn : d.title}</strong><small dir="ltr">{d.code} · {d.area}</small></span>
+                          <Tag color={d.severity === 'critical' ? 'red' : d.severity === 'major' ? 'orange' : 'blue'}>{t(`map.monitor.${d.severity}`)}</Tag>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="monitor-list">
+                      <h5>{t('map.monitor.incidents')} <Tag color="red">{monitoring.incidents.length}</Tag></h5>
+                      {monitoring.incidents.map((i) => (
+                        <button key={i.id} type="button" className={`monitor-row severity-${i.severity}${monitorPopup?.kind === 'incident' && monitorPopup.id === i.id ? ' active' : ''}`} onClick={() => selectMonitor('incident', i.id)}>
+                          <span className="monitor-dot incident-dot" /><span className="monitor-row-main"><strong>{language === 'en' ? i.titleEn : i.title}</strong><small dir="ltr">{i.code} · {i.type}</small></span>
+                          <Tag color={i.status === 'closed' ? 'default' : i.status === 'open' ? 'orange' : 'red'}>{t(`map.monitor.${i.status}`)}</Tag>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="monitor-list">
+                      <h5>{t('map.monitor.visitBases')} <Tag color="cyan">{monitoring.visitBases.length}</Tag></h5>
+                      {monitoring.visitBases.map((b) => (
+                        <button key={b.id} type="button" className={`monitor-row base-row${monitorPopup?.kind === 'visitBase' && monitorPopup.id === b.id ? ' active' : ''}`} onClick={() => selectMonitor('visitBase', b.id)}>
+                          <span className="monitor-row-main"><strong>{language === 'en' ? b.titleEn : b.title}</strong><small>{b.team} · {b.completedVisits}/{b.plannedVisits} {t('map.monitor.visits')}</small></span>
+                          <span className="base-progress"><span style={{ width: `${b.progress}%` }} /><em>{b.progress}%</em></span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+
+        <Drawer
+          open={panel !== null} onClose={() => setPanel(null)} width={388} destroyOnHidden={false}
+          placement={language === 'en' ? 'left' : 'right'} title={panel ? panelTitle[panel] : ''} className="map-panel-drawer"
+          aria-label={panel ? panelTitle[panel] : ''}
+        >
+          {panel === 'layers' ? (
+            <div className="panel-stack">
+              <Alert type="info" showIcon title={t('map.savedLocal')} />
+              <div className="panel-section-title">{t('map.layers.base')}</div>
+              {orgLayers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : orgLayers.map((layer) => {
+                const visible = layerPrefs[layer.id]?.visible !== false;
+                const count = features.filter((f) => f.properties.layerId === layer.id).length;
+                const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
+                return (
+                  <div key={layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
+                    <div className="layer-pref-head">
+                      <Checkbox checked={visible} onChange={(e) => updateLayerPref(layer.id, { visible: e.target.checked })} aria-label={`${t('map.layers.toggle')} ${layer.title}`} />
+                      <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
+                      <span className="layer-pref-title">{layer.title}</span>
+                      <span className="layer-pref-count">{count}</span>
+                      {targetLayerId === layer.id ? <Tag color="cyan">{t('map.layers.target')}</Tag> : <Button size="small" type="text" onClick={() => setTargetLayerId(layer.id)}>{t('map.layers.target')}</Button>}
+                    </div>
+                    <div className="layer-opacity-row">
+                      <span>{t('map.layers.opacity')}</span>
+                      <Slider min={0.1} max={1} step={0.05} value={layerPrefs[layer.id]?.opacity ?? 1} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={`${t('map.layers.opacity')} ${layer.title}`} />
+                      <b>{Math.round((layerPrefs[layer.id]?.opacity ?? 1) * 100)}%</b>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="panel-section-title">{t('map.layers.externalGroup')}</div>
+              {externalLayers.length === 0 ? <div className="panel-note">{t('map.external.noLayers')}</div> : externalLayers.map(({ pref, layer }) => (
+                <div className="layer-pref-head compact" key={layer.id}>
+                  <span className="legend-swatch legend-point" style={{ background: pref.color }} />
+                  <span className="layer-pref-title">{pref.title || layer.title}</span>
+                  <Button size="small" type="text" icon={<AimOutlined />} onClick={() => fitExternalLayerById(layer.id)} />
+                </div>
+              ))}
+              <div className="panel-section-title">{t('map.layers.legend')}</div>
+              <div className="legend-grid">
+                {orgLayers.concat(externalLayers.map((e) => e.layer)).filter((l) => layerPrefs[l.id]?.visible !== false).map((l) => {
+                  const color = externalPrefs.find((p) => p.layerId === l.id)?.color ?? styleColor({ ...(l.style ?? {}), ...(layerPrefs[l.id]?.style ?? {}) });
+                  return <div className="legend-item" key={l.id}><span className={`legend-swatch legend-${l.geometryKind.toLowerCase()}`} style={{ color, background: l.geometryKind === 'Point' ? color : undefined, borderColor: color }} />{l.title}</div>;
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {panel === 'basemap' ? (
+            <div className="panel-stack basemap-panel">
+              {basemapError ? <Alert type="warning" showIcon title={language === 'en' ? 'Some tiles failed to load.' : 'برخی کاشی‌ها بارگذاری نشدند.'} /> : null}
+              <div className="panel-section-title">{t('map.basemap.public')}</div>
+              <div className="basemap-list">
+                {visibleBasemaps.map((preset) => (
+                  <button key={preset.key} type="button" className={`basemap-choice${basemapKey === preset.key ? ' active' : ''}`} onClick={() => setBasemapKey(preset.key)}>
+                    <span className="basemap-thumb" style={{ background: preset.key.includes('satellite') ? 'linear-gradient(135deg,#334155,#0f172a)' : preset.key.includes('terrain') ? 'linear-gradient(135deg,#d9e8cb,#a3b899)' : preset.key.includes('hybrid') ? 'linear-gradient(135deg,#334155,#0f766e)' : 'linear-gradient(135deg,#dbeafe,#a7f3d0)' }}>{preset.key.includes('google') ? 'G' : preset.key.includes('wiki') ? 'W' : 'OSM'}</span>
+                    <span className="basemap-choice-text"><strong>{language === 'en' ? preset.titleEn : preset.titleFa}</strong><small>{preset.attribution}</small></span>
+                    <Tag color="green">{t('map.basemap.online')}</Tag>
+                  </button>
+                ))}
+              </div>
+              <div className="panel-section-title">{t('map.basemap.org')}</div>
+              <div className="basemap-list">
+                {orgBasemaps.length === 0 ? <div className="panel-note">{t('map.basemap.orgHint')}</div> : orgBasemaps.filter((b) => !hiddenBasemapKeys.includes(`org:${b.id}`)).map((b) => (
+                  <button key={b.id} type="button" className={`basemap-choice${basemapKey === `org:${b.id}` ? ' active' : ''}`} onClick={() => setBasemapKey(`org:${b.id}`)}>
+                    <span className="basemap-thumb org">GIS</span>
+                    <span className="basemap-choice-text"><strong>{b.title}</strong><small dir="ltr">{b.protocol?.toUpperCase()} · {b.crs}</small></span>
+                    <Tag color="cyan">{t('map.basemap.offline')}</Tag>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className={`basemap-choice${basemapKey === 'none' ? ' active' : ''}`} onClick={() => setBasemapKey('none')}>
+                <span className="basemap-thumb none">∅</span><span className="basemap-choice-text"><strong>{t('map.basemap.none')}</strong></span>
+              </button>
+              {selectedBasemap ? <Button danger icon={<DeleteOutlined />} onClick={removeSelectedBasemap}>{t('map.basemap.remove')}</Button> : null}
+              {hiddenBasemapKeys.length > 0 ? <Button icon={<ReloadOutlined />} onClick={restoreBasemaps}>{t('map.basemap.restore')}</Button> : null}
+              <div className="panel-note">{t('map.basemap.orgHint')} {language === 'en' ? 'Use Basemap administration to manage organization services.' : 'مدیریت سرویس‌های سازمانی از بخش «مدیریت نقشه پایه» انجام می‌شود.'}</div>
+            </div>
+          ) : null}
+
+          {panel === 'search' ? (
+            <div className="panel-stack search-drawer">
+              <Segmented block value={searchMode} onChange={(v) => setSearchMode(v as 'filter' | 'query')} options={[{ value: 'filter', label: t('map.search.filterMode') }, { value: 'query', label: t('map.search.queryMode') }]} />
+              {searchMode === 'filter' ? (
+                <>
+                  <div className="panel-section-title">{t('map.search.conditions')} <Tag>{combinator}</Tag></div>
+                  {conditions.map((condition, index) => {
+                    const layer = layerById.get(condition.layerId);
+                    const searchFields = layer ? getSearchFields(layer, typeById.get(layer.typeId)) : [];
+                    const field: SearchFieldMeta | undefined = searchFields.find((f) => f.key === condition.fieldKey);
+                    const ops = operatorsForField(field?.type ?? 'string');
+                    return (
+                      <div key={condition.id} className="condition-card">
+                        <div className="condition-head"><strong>#{index + 1}</strong>{conditions.length > 1 ? <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={t('common.delete')} onClick={() => setConditions((prev) => prev.filter((c) => c.id !== condition.id))} /> : null}</div>
+                        <Select style={{ width: '100%' }} value={condition.layerId || undefined} aria-label={t('common.layer')} options={searchableLayers.map((l) => ({ value: l.id, label: l.title }))}
+                          onChange={(value) => updateCondition(condition.id, { layerId: String(value), fieldKey: 'businessCode', operator: 'contains', value: '' })} />
+                        <Select style={{ width: '100%' }} value={condition.fieldKey} aria-label={t('common.field')} options={searchFields.map((f) => ({ value: f.key, label: `${f.title} — ${f.key}` }))}
+                          onChange={(value) => { const nextField = searchFields.find((f) => f.key === value); updateCondition(condition.id, { fieldKey: String(value), operator: operatorsForField(nextField?.type ?? 'string')[0] ?? 'equals', value: '' }); }} />
+                        <div className="condition-value-row">
+                          <Select style={{ width: 116 }} value={condition.operator} aria-label={t('common.operator')} options={ops.map((op) => ({ value: op, label: SEARCH_OPERATOR_LABELS[op] }))} onChange={(value) => updateCondition(condition.id, { operator: value as SearchOperator })} />
+                          {field?.type === 'enum' ? (
+                            <Select style={{ flex: 1 }} value={condition.value || undefined} aria-label={t('common.value')} placeholder={t('common.value')} allowClear options={(field.enumValues ?? []).map((v) => ({ value: v.code, label: `${v.title} (${v.code})` }))} onChange={(value) => updateCondition(condition.id, { value: value == null ? '' : String(value) })} />
+                          ) : field?.type === 'boolean' ? (
+                            <Select style={{ flex: 1 }} value={condition.value || undefined} aria-label={t('common.value')} placeholder={t('common.value')} allowClear options={[{ value: 'true', label: t('common.yes') }, { value: 'false', label: t('common.no') }]} onChange={(value) => updateCondition(condition.id, { value: value == null ? '' : String(value) })} />
+                          ) : (
+                            <Input style={{ flex: 1 }} value={condition.value} aria-label={t('common.value')} placeholder={field?.type === 'integer' || field?.type === 'decimal' ? '230' : t('common.value')} onChange={(e) => updateCondition(condition.id, { value: e.target.value })} onPressEnter={runSearch} />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="condition-footer">
+                    <Button icon={<PlusOutlined />} onClick={addCondition}>{t('map.search.addCondition')}</Button>
+                    <span>{t('map.search.combinator')}</span>
+                    <Segmented size="small" value={combinator} onChange={(v) => setCombinator(v as 'AND' | 'OR')} options={[{ value: 'AND', label: t('common.and') }, { value: 'OR', label: t('common.or') }]} />
+                  </div>
+                  {lastUniqueValues.length > 0 ? (
+                    <div className="unique-block">
+                      <div className="panel-section-title">{t('map.search.uniqueValues')} <small>{t('map.search.pickValue')}</small></div>
+                      <div className="unique-chips">
+                        {lastUniqueValues.map((item) => <button type="button" key={item.value} className={lastCondition?.value === item.value ? 'active' : ''} onClick={() => lastCondition && updateCondition(lastCondition.id, { value: item.value })}>{item.value}<sup>{item.count}</sup></button>)}
+                      </div>
+                    </div>
+                  ) : null}
+                  <Button type="primary" block icon={<SearchOutlined />} onClick={runSearch}>{t('map.search.runFilter')}</Button>
                 </>
               ) : (
                 <>
-                  {canUpdate && canEditPrivate && selectedFeature ? (
-                    <Tooltip title={updateDisabledReason || 'ویرایش هندسه با جابه‌جایی رأس‌ها'}>
-                      <Button className="toolbar-icon-btn" aria-label="ویرایش هندسه" icon={<NodeIndexOutlined />} disabled={!canUpdateNow || !selectedType?.schema} onClick={startGeometryEdit} />
-                    </Tooltip>
-                  ) : null}
-                  {canUpdate && canEditPrivate && selectedFeature ? (
-                    <Tooltip title={updateDisabledReason || 'ویرایش مشخصات عارضه'}>
-                      <Button className="toolbar-icon-btn" aria-label="ویرایش مشخصات" icon={<FormOutlined />} disabled={!canUpdateNow || !selectedType?.schema} onClick={() => { setDrawMode(null); setAttrEditor(selectedFeature); }} />
-                    </Tooltip>
-                  ) : null}
-                  {canDelete && canEditPrivate && selectedFeature ? (
-                    <Popconfirm
-                      title="حذف عارضه"
-                      description={<span>عارضه «<strong>{selectedFeature.properties.businessCode}</strong>» از نسخه خصوصی حذف شود؟</span>}
-                      okText="حذف عارضه" cancelText="انصراف" okButtonProps={{ danger: true, loading: mutationBusy }} disabled={!canDeleteNow}
-                      onConfirm={deleteFeature}
-                    >
-                      <Button className="toolbar-icon-btn" danger aria-label="حذف عارضه" icon={<DeleteOutlined />} disabled={!canDeleteNow} />
-                    </Popconfirm>
-                  ) : null}
+                  <Select allowClear style={{ width: '100%' }} value={queryLayerId ?? undefined} placeholder={t('map.search.layerAll')} aria-label={t('map.search.scope')} options={searchableLayers.map((l) => ({ value: l.id, label: l.title }))} onChange={(v) => setQueryLayerId(v ? String(v) : null)} />
+                  <label className="panel-field-label" htmlFor="advanced-query-input">{t('map.search.queryLabel')}</label>
+                  <Input.TextArea id="advanced-query-input" rows={4} value={queryText} placeholder="voltage_kv >= 230 AND material = 'steel'" onChange={(e) => setQueryText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSearch(); } }} />
+                  <div className="query-hint">
+                    <span>{t('map.search.fieldsHint')}:</span>
+                    <div>{Array.from(new Set(fieldsFor(null).map((f) => f.value))).slice(0, 18).map((key) => <code key={key}>{key}</code>)}</div>
+                    <span>{t('map.search.operatorsHint')}: <code>=</code> <code>!=</code> <code>&gt;</code> <code>&gt;=</code> <code>&lt;</code> <code>&lt;=</code> <code>LIKE</code> <code>IN (...)</code> <code>BETWEEN a AND b</code> <code>IS NULL</code> <code>AND</code> <code>OR</code> <code>NOT</code></span>
+                  </div>
+                  <Button type="primary" block icon={<SearchOutlined />} onClick={runSearch}>{t('map.search.runQuery')}</Button>
                 </>
               )}
-              <Tooltip title="جدول داده‌های لایه — نمایش همه عارضه‌های لایه انتخاب‌شده">
-                <Button className="toolbar-icon-btn" aria-label="جدول داده‌های لایه" icon={<TableOutlined />} disabled={layers.length === 0} onClick={() => openLayerTable()} />
-              </Tooltip>
-              {canProfiles ? (
-                <>
-                  <span className="toolbar-sep" aria-hidden="true" />
-                  <Tooltip title="ذخیره نمای فعلی در پروفایل نقشه">
-                    <Button className="toolbar-icon-btn" aria-label="ذخیره در پروفایل" icon={<ProfileOutlined />} onClick={openSaveProfile} />
-                  </Tooltip>
-                </>
+              {searchError ? <Alert type="error" showIcon title={t('map.search.error')} description={searchError} /> : null}
+              {searchResultIds !== null ? (
+                <Alert type={searchResultFeatures.length > 0 ? 'success' : 'warning'} showIcon title={searchResultFeatures.length > 0 ? t('map.search.resultCount', { count: searchResultFeatures.length }) : t('map.search.noResults')} description={searchSummary ?? undefined}
+                  action={searchResultIds.length > 0 ? <Button size="small" onClick={() => setBottomTab('results')}>{t('map.search.results')}</Button> : undefined} />
               ) : null}
-            </div>
-          </div>
-
-          {activeBranch ? (
-            <div className="map-version-bar" role="region" aria-label="عملیات نسخه خصوصی فعال">
-              <span className="map-version-title"><PartitionOutlined /> نسخه خصوصی فعال: {activeBranch.name}</span>
-              <Tag color="green">باز</Tag>
-              <span className="map-version-meta">پایه: بازنگری {faNum(activeBranch.baseRevision)} · آخرین تغییر: بازنگری {faNum(activeBranch.head)}</span>
-              <div className="map-version-actions">
-                {canReconcile ? (
-                  <Tooltip title="همگام‌سازی (Reconcile)">
-                    <Button className="toolbar-icon-btn" aria-label="همگام‌سازی (Reconcile)" icon={<SyncOutlined />} disabled={!!versionBusy} onClick={() => openReconcile(activeBranch)} />
-                  </Tooltip>
-                ) : null}
-                {canPost ? (
-                  <Tooltip title="ثبت نسخه (Post)">
-                    <Button className="toolbar-icon-btn" type="primary" aria-label="ثبت نسخه (Post)" icon={<CloudUploadOutlined />} disabled={!!versionBusy} onClick={() => openPost(activeBranch)} />
-                  </Tooltip>
-                ) : null}
-                <Popconfirm
-                  title="حذف (رها کردن) نسخه خصوصی"
-                  description={<span>نسخه «<strong>{activeBranch.name}</strong>» و همه تغییرات آن حذف می‌شود. ادامه می‌دهید؟</span>}
-                  okText="حذف نسخه" cancelText="انصراف" okButtonProps={{ danger: true, loading: deletingBranchId === activeBranch.id }}
-                  onConfirm={() => removeBranch(activeBranch)}
-                >
-                  <Button className="toolbar-icon-btn" danger aria-label="رها کردن نسخه" title="رها کردن نسخه" icon={<DeleteOutlined />} loading={deletingBranchId === activeBranch.id} />
-                </Popconfirm>
-              </div>
+              {searchResultIds !== null ? <Button danger icon={<DeleteOutlined />} onClick={clearSearch}>{t('map.search.clear')}</Button> : null}
             </div>
           ) : null}
 
-          <div className={`map-canvas-wrap${infoMode ? ' map-canvas-wrap--info' : ''}`}>
-            <div ref={mapElRef} className="map-canvas" role="application" aria-label="نقشه تعاملی؛ برای انتخاب عارضه کلیک کنید" tabIndex={0} />
-            <div ref={tooltipRef} className="map-tooltip" aria-hidden="true" />
-            {!mapSidebarOpen ? (
-              <Tooltip title="باز کردن پنل لایه‌ها، امور و نسخه‌ها">
-                <Button
-                  type="primary" icon={<MenuUnfoldOutlined />} className="map-sidebar-reopen"
-                  onClick={() => toggleMapSidebar(true)}
-                >پنل لایه‌ها و امور</Button>
-              </Tooltip>
-            ) : null}
-
-            <div className="map-zoom-controls" role="group" aria-label="کنترل‌های بزرگنمایی نقشه">
-              <Tooltip title="بزرگ‌نمایی" placement="left"><Button icon={<ZoomInOutlined />} aria-label="بزرگ‌نمایی" onClick={() => zoomBy(1)} /></Tooltip>
-              <Tooltip title="کوچک‌نمایی" placement="left"><Button icon={<ZoomOutOutlined />} aria-label="کوچک‌نمایی" onClick={() => zoomBy(-1)} /></Tooltip>
-              <Tooltip title="بازنشانی نما به محدوده اولیه" placement="left"><Button icon={<HomeOutlined />} aria-label="بازنشانی نمای نقشه" onClick={resetView} /></Tooltip>
-            </div>
-
-            {drawMode ? (
-              <div className="map-mode-banner" role="status">
-                <PlusOutlined /> در حال ترسیم {GEOMETRY_LABEL[drawMode] ?? ''} در لایه «{targetLayer?.title}» — برای نقطه کلیک کنید؛ برای خط و چندضلعی کلیک‌های متوالی و سپس دوبار کلیک کنید.
-                <Button size="small" onClick={() => setDrawMode(null)}>لغو</Button>
-              </div>
-            ) : null}
-            {bulkMode ? (
-              <div className="map-mode-banner map-mode-banner--edit" role="status">
-                <PlusOutlined /> درج گروهی در لایه «{targetLayer?.title}» — {faNum(bulkGeometries.length)} هندسه آماده است. هندسه‌های بعدی را رسم کنید و سپس «ثبت گروهی» را بزنید.
-                <Button size="small" type="primary" disabled={bulkGeometries.length === 0} onClick={() => setBulkModalOpen(true)}>ثبت گروهی ({faNum(bulkGeometries.length)})</Button>
-                <Button size="small" onClick={cancelBulk}>لغو</Button>
-              </div>
-            ) : null}
-            {editGeomMode && selectedFeature ? (
-              <div className="map-mode-banner map-mode-banner--edit" role="status">
-                <EditOutlined /> ویرایش هندسه «{selectedFeature.properties.businessCode}» — رأس‌ها را جابه‌جا یا اضافه/حذف کنید و سپس «ذخیره هندسه» را بزنید.
-              </div>
-            ) : null}
-            {measureKind ? (
-              <div className="map-mode-banner" role="status">
-                اندازه‌گیری {measureKind === 'LineString' ? 'فاصله' : 'مساحت'} — {measureKind === 'LineString' ? 'روی نقشه کلیک‌های متوالی و سپس دوبار کلیک کنید.' : 'رأس‌های چندضلعی را کلیک کنید و برای پایان دوبار کلیک کنید.'}
-                <Button size="small" onClick={clearMeasurement}>لغو</Button>
-              </div>
-            ) : null}
-            {measureResult ? (
-              <div className="map-mode-banner map-mode-banner--edit" role="status">
-                {measureResult}
-                <Button size="small" onClick={clearMeasurement}>پاک کردن</Button>
-              </div>
-            ) : null}
-            {regionDrawMode ? (
-              <div className="map-mode-banner" role="status">
-                <AimOutlined /> در حال ترسیم محدوده خروجی — رأس‌های پلیگون را روی نقشه کلیک کنید و برای پایان دوبار کلیک کنید.
-                <Button size="small" onClick={() => setRegionDrawMode(false)}>لغو</Button>
-              </div>
-            ) : null}
-            {regionGeometry && !regionDrawMode && !regionModalOpen ? (
-              <div className="map-mode-banner map-mode-banner--edit" role="status">
-                <AimOutlined /> محدوده خروجی روی نقشه مشخص است
-                {regionPreview ? ` — ${faNum(previewTotal(regionPreview))} تجهیز در ${faNum(regionPreview.layers.length)} لایه` : regionPreviewLoading ? ' — در حال شمارش تجهیزات…' : ''}
-                <Button size="small" type="primary" onClick={() => setRegionModalOpen(true)}>مشاهده و دانلود خروجی</Button>
-                <Button size="small" onClick={clearRegionExport}>پاک کردن محدوده</Button>
-              </div>
-            ) : null}
-            {featuresQuery.isFetching ? (
-              <div className="map-loading" role="status"><Spin size="small" /> در حال بارگذاری عوارض…</div>
-            ) : null}
-            {selectedBasemap && !basemapError && !basemapLoaded && !basemapViewState.outsideExtent && !basemapViewState.outsideLevel ? (
-              <div className="map-basemap-loading" role="status"><Spin size="small" /> در حال بارگذاری نقشه پایه…</div>
-            ) : null}
-            {selectedBasemap && !basemapError && (basemapViewState.outsideExtent || basemapViewState.outsideLevel) ? (
-              <div className="map-basemap-note" role="status">
-                {basemapViewState.outsideExtent ? 'نمای فعلی خارج از محدوده این نقشه پایه است' : 'سطح بزرگ‌نمایی فعلی خارج از سطوح مجاز این نقشه پایه است'} — کاشی جدیدی درخواست نمی‌شود.
-              </div>
-            ) : null}
-            {selectedBasemap && basemapError ? (
-              <div className="map-basemap-error" role="alert">
-                <Alert
-                  type="warning" showIcon title={BASEMAP_TILE_ERROR_MESSAGE}
-                  description="لایه‌های عملیاتی و ویرایش شما بدون تغییر باقی مانده‌اند. با «تلاش دوباره» فقط منبع نقشه پایه دوباره بارگذاری می‌شود."
-                  action={<Button size="small" icon={<ReloadOutlined />} onClick={() => setBasemapRetryTick((tick) => tick + 1)}>تلاش دوباره</Button>}
-                />
-              </div>
-            ) : null}
-            {basemapNotice ? (
-              <div className="map-basemap-error" role="status">
-                <Alert type="warning" showIcon closable title={basemapNotice} onClose={() => setBasemapNotice(null)} />
-              </div>
-            ) : null}
-            {selectedBasemap?.attribution ? <div className="map-attribution" dir="auto">{selectedBasemap.attribution}</div> : null}
-          </div>
-
-          {layerTableOpen ? (
-          <div className="table-dock table-dock--layer" style={{ height: dockHeight }}>
-            <div
-              className="dock-resize-handle" role="separator" aria-orientation="horizontal" aria-label="تغییر ارتفاع جدول"
-              title="برای بزرگ یا کوچک کردن جدول بکشید؛ دوبار کلیک: اندازه پیش‌فرض"
-              onPointerDown={startDockResize} onPointerMove={moveDockResize} onPointerUp={endDockResize}
-              onPointerCancel={endDockResize} onDoubleClick={resetDockHeight}
-            >
-              <span className="dock-resize-grip" aria-hidden="true" />
-            </div>
-              <div className="layer-table-dock">
-                <div className="layer-table-dock-head">
-                  <div className="layer-table-dock-title">
-                    <TableOutlined />
-                    <strong>{tableLayer ? `جدول داده‌های لایه «${tableLayer.title}»` : 'جدول داده‌های لایه'}</strong>
-                    <span className="soft-text">همه ستون‌ها و مقادیر عارضه‌های قابل دسترسی در امور</span>
+          {panel === 'style' ? (
+            <div className="panel-stack style-drawer">
+              <label className="panel-field-label" htmlFor="style-layer-select">{t('map.style.layer')}</label>
+              <Select id="style-layer-select" style={{ width: '100%' }} value={styleLayerId ?? undefined} options={searchableLayers.map((l) => ({ value: l.id, label: l.title }))} onChange={(v) => setStyleLayerId(String(v))} />
+              {activeStyleLayer ? (
+                <>
+                  <div className="style-preview-row">
+                    <span className={`legend-swatch legend-${activeStyleLayer.geometryKind.toLowerCase()} large`} style={{ color: styleColor(activeStyle), background: activeStyleLayer.geometryKind === 'Point' ? styleColor(activeStyle) : undefined, borderColor: styleColor(activeStyle) }} />
+                    <div><strong>{activeStyleLayer.title}</strong><small>{t('map.style.saveProfileHint')}</small></div>
                   </div>
-                  <Button size="small" icon={<CloseOutlined />} onClick={() => setLayerTableOpen(false)}>بستن جدول</Button>
-                </div>
-                <div className="layer-table-toolbar layer-table-toolbar--dock">
-                  <div className="layer-table-layer-select">
-                    <label htmlFor="layer-table-select" className="map-field-label">لایه</label>
-                    <Select
-                      id="layer-table-select" aria-label="انتخاب لایه برای جدول" style={{ minWidth: 230, maxWidth: 360 }} value={layerTableId ?? undefined}
-                      onChange={(value) => { setLayerTableId(value); setLayerTableSearch(''); }}
-                      options={layers.map((l) => ({ value: l.id, label: `${l.title} (${faNum(visibleFeatures.filter((f) => f.properties.layerId === l.id).length)} عارضه)` }))}
-                    />
+                  <div className="form-row">
+                    <label>{t('map.style.color')}<input type="color" value={/^#[0-9a-f]{6}$/i.test(styleColor(activeStyle)) ? styleColor(activeStyle) : '#0f766e'} onChange={(e) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), fillColor: e.target.value, color: e.target.value, strokeColor: e.target.value } })} /></label>
+                    <label>{t('map.style.shape')}<Select size="small" value={activeStyle.markerShape ?? 'circle'} options={[{ value: 'circle', label: 'circle' }, { value: 'triangle', label: 'triangle' }, { value: 'square', label: 'square' }, { value: 'diamond', label: 'diamond' }, { value: 'star', label: 'star' }, { value: 'cross', label: 'cross' }]} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), markerShape: v as LayerStyle['markerShape'] } })} /></label>
                   </div>
-                  <Input
-                    allowClear value={layerTableSearch} onChange={(event) => setLayerTableSearch(event.target.value)}
-                    placeholder="جست‌وجو در کد، امور، وضعیت یا مقادیر…" aria-label="جست‌وجو در جدول لایه" style={{ maxWidth: 300 }}
-                  />
-                  <span className="soft-text">نمایش {faNum(filteredTableRows.length)} از {faNum(tableRows.length)} عارضه · نسخه {activeBranch ? `خصوصی «${activeBranch.name}»` : 'اصلی (DEFAULT)'}</span>
-                </div>
-                <div className="layer-table-dock-table">
-                  <Table<AttributeRow>
-                    className="layer-data-table" size="small" bordered sticky columns={tableColumns} dataSource={filteredTableRows}
-                    scroll={{ x: 'max-content', y: layerTableScrollY }} pagination={{ pageSize: 10, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], showTotal: (total) => `${faNum(total)} عارضه` }}
-                    locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={areas.length === 0 ? 'به هیچ اموری دسترسی ندارید' : 'برای این لایه عارضه‌ای در دسترس شما نیست'} /> }}
-                    onRow={(record) => ({
-                      onClick: () => { setSelectedFeatureId(record.id); setInfoFeatureId(record.id); },
-                      style: { cursor: 'pointer' }, title: 'برای مشاهده اطلاعات کامل این عارضه کلیک کنید',
-                    })}
-                  />
-                </div>
-                <div className="soft-text layer-table-dock-hint">با کلیک روی هر سطر، پنجره اطلاعات کامل همان تجهیز باز می‌شود. داده‌های این جدول همان عارضه‌های قابل دسترسی شما در امور است.</div>
-              </div>
-          </div>
+                  <div className="form-row">
+                    <label>{t('map.style.radius')}<InputNumber size="small" min={2} max={30} value={activeStyle.radius ?? 6} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), radius: Number(v ?? 6) } })} /></label>
+                    <label>{t('map.style.strokeWidth')}<InputNumber size="small" min={1} max={12} value={activeStyle.strokeWidth ?? 2} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), strokeWidth: Number(v ?? 2) } })} /></label>
+                  </div>
+                  <div className="slider-row"><label>{t('map.style.opacity')}</label><Slider min={0.1} max={1} step={0.05} value={activeStylePref.opacity ?? 1} onChange={(v) => updateLayerPref(activeStyleLayer.id, { opacity: v })} /><b>{Math.round((activeStylePref.opacity ?? 1) * 100)}%</b></div>
+                  <div className="panel-section-title">{t('map.style.labelField')}</div>
+                  <Select allowClear style={{ width: '100%' }} placeholder={t('map.style.noLabel')} value={activeStylePref.label?.field} options={styleFieldOptions} onChange={(v) => updateLayerPref(activeStyleLayer.id, { label: v ? { field: String(v), color: '#142622', fontSize: 11, minZoom: 10, maxZoom: 19 } : null })} />
+                  {activeStylePref.label ? (
+                    <>
+                      <div className="form-row">
+                        <label>{t('map.style.labelColor')}<input type="color" value={activeStylePref.label.color} onChange={(e) => updateLayerPref(activeStyleLayer.id, { label: { ...activeStylePref.label!, color: e.target.value } })} /></label>
+                        <label>{t('map.style.fontSize')}<InputNumber size="small" min={8} max={28} value={activeStylePref.label.fontSize} onChange={(v) => updateLayerPref(activeStyleLayer.id, { label: { ...activeStylePref.label!, fontSize: Number(v ?? 11) } })} /></label>
+                      </div>
+                      <div className="form-row">
+                        <label>{t('map.style.fromZoom')}<InputNumber size="small" min={2} max={22} value={activeStylePref.label.minZoom} onChange={(v) => updateLayerPref(activeStyleLayer.id, { label: { ...activeStylePref.label!, minZoom: Number(v ?? 10) } })} /></label>
+                        <label>{t('map.style.toZoom')}<InputNumber size="small" min={2} max={22} value={activeStylePref.label.maxZoom} onChange={(v) => updateLayerPref(activeStyleLayer.id, { label: { ...activeStylePref.label!, maxZoom: Number(v ?? 19) } })} /></label>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="panel-section-title">{t('map.style.tooltipFields')}</div>
+                  <Select mode="multiple" allowClear style={{ width: '100%' }} placeholder={t('map.style.noTooltip')} value={activeStylePref.tooltipFields ?? []} options={styleFieldOptions} onChange={(v) => updateLayerPref(activeStyleLayer.id, { tooltipFields: v.map(String) })} />
+                </>
+              ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} />}
+            </div>
           ) : null}
-        </section>
-      </div>
 
-      {/* ---------- Polygon-scoped export modal ---------- */}
-      <Modal
-        open={regionModalOpen && !!regionGeometry}
-        onCancel={() => setRegionModalOpen(false)}
-        title={<span><AimOutlined /> خروجی تجهیزات داخل پلیگون</span>}
-        width={640} destroyOnHidden
-        footer={[
-          <Button key="close" onClick={() => setRegionModalOpen(false)}>بستن</Button>,
-          <Button key="redraw" icon={<AimOutlined />} onClick={() => { setRegionModalOpen(false); startRegionExportDraw(); }}>رسم مجدد پلیگون</Button>,
-          <Button
-            key="download" type="primary" icon={<CloudDownloadOutlined />} loading={regionExporting}
-            disabled={regionPreviewLoading || previewTotal(regionPreview) === 0} onClick={() => { void downloadRegionExport(); }}
-          >
-            دانلود خروجی محدوده
-          </Button>,
-        ]}
-      >
-        <div className="export-region-modal">
-          <div className="export-region-summary">
-            <Tag color="cyan">پلیگون ترسیم‌شده روی نقشه</Tag>
-            {regionAreaM2 != null ? <Tag>{regionAreaLabel(regionAreaM2)}</Tag> : null}
-            {regionPreview ? <Tag color="blue">{faNum(previewTotal(regionPreview))} تجهیز</Tag> : null}
-          </div>
-          {regionPreviewLoading ? (
-            <div className="center-pad export-region-preview"><Spin size="small" /> در حال بررسی تجهیزات داخل پلیگون…</div>
-          ) : regionPreviewError ? (
-            <Alert
-              type="error" showIcon title="محاسبه تجهیزات داخل محدوده ناموفق بود" description={regionPreviewError}
-              action={<Button size="small" onClick={() => { if (regionGeometry) void loadRegionPreview(regionGeometry); }}>تلاش دوباره</Button>}
-            />
-          ) : regionPreview && previewTotal(regionPreview) > 0 ? (
-            <>
-              <Alert type="success" showIcon title={`${faNum(previewTotal(regionPreview))} تجهیز در ${faNum(regionPreview.layers.length)} لایه داخل این پلیگون یافت شد`} />
-              <div className="export-region-layers">
-                {regionPreview.layers.map((layer) => (
-                  <Tag key={layer.layerId} color="blue">{layer.layerTitle}: {faNum(layer.count)}</Tag>
-                ))}
-              </div>
-            </>
-          ) : (
-            <Alert
-              type="warning" showIcon title="هیچ تجهیزی داخل این پلیگون یافت نشد"
-              description="پلیگون دیگری رسم کنید یا محدوده را بزرگ‌تر بگیرید تا تجهیزات در آن قرار گیرند."
-            />
-          )}
-          <div className="form-field export-region-format">
-            <label className="map-field-label" htmlFor="region-export-format">فرمت خروجی</label>
-            <Select
-              id="region-export-format" aria-label="انتخاب فرمت خروجی محدوده" style={{ width: '100%' }} value={exportFormat}
-              onChange={(value) => setExportFormat(value as ExportFormat)} options={EXPORT_FORMATS}
-            />
-          </div>
-          <div className="soft-text export-region-hint">
-            خروجی محدوده از داده‌های منتشرشده اصلی (DEFAULT) و فقط از امور قابل دسترسی شما تهیه می‌شود؛ تغییرات نسخه خصوصی فعال در آن نیست. همه لایه‌ها شامل می‌شوند (حتی لایه‌های خاموش روی نقشه) و تجهیزاتی که هندسه‌شان داخل پلیگون است یا آن را قطع می‌کند (مانند خطوط عبوری) نیز در خروجی می‌آیند.
-          </div>
-        </div>
-      </Modal>
-
-      {/* ---------- Equipment info modal (opened by the i tool on the map) ---------- */}
-      {infoFeature ? (() => {
-        const layer = layerById.get(infoFeature.properties.layerId);
-        const type = typeById.get(infoFeature.properties.typeId);
-        const p = infoFeature.properties;
-        const schemaFields = type?.schema?.fields ?? [];
-        const extraKeys = Object.keys(p.attrs ?? {}).filter((key) => !schemaFields.some((field) => field.key === key));
-        return (
-          <Modal
-            open title={<span className="feature-info-title"><InfoCircleOutlined /> اطلاعات تجهیز <span dir="ltr">{p.businessCode}</span></span>}
-            onCancel={() => setInfoFeatureId(null)} footer={<Button onClick={() => setInfoFeatureId(null)}>بستن</Button>}
-            width={780} className="feature-info-modal" destroyOnHidden
-          >
-            <div className="feature-info-tags">
-              <Tag color="blue">{type?.title ?? p.typeCode}</Tag>
-              <Tag>{layer?.title ?? p.layerCode}</Tag>
-              <Tag color={p.isLocal ? 'gold' : 'default'}>{p.isLocal ? 'تغییر محلی' : 'منتشرشده'}</Tag>
-              <Tag color="purple">بازنگری {faNum(p.revision)}</Tag>
-              {p.state ? <Tag color="green">{p.state}</Tag> : null}
-              <Button size="small" icon={<AimOutlined />} onClick={() => { zoomToFeature(infoFeature.id); setInfoFeatureId(null); }}>بزرگ‌نمایی روی عارضه</Button>
+          {panel === 'thematic' ? (
+            <div className="panel-stack thematic-drawer">
+              <Checkbox checked={thematicState.enabled} onChange={(e) => setThematicState((p) => ({ ...p, enabled: e.target.checked }))}>{t('map.thematic.enable')}</Checkbox>
+              <label className="panel-field-label" htmlFor="thematic-scope">{t('map.thematic.scope')}</label>
+              <Select id="thematic-scope" allowClear style={{ width: '100%' }} placeholder={t('map.search.layerAll')} value={thematicState.layerId ?? undefined} options={searchableLayers.map((l) => ({ value: l.id, label: l.title }))} onChange={(v) => setThematicState((p) => ({ ...p, layerId: v ? String(v) : null, field1: '', field2: null }))} />
+              <label className="panel-field-label" htmlFor="thematic-field1">{t('map.thematic.field1')}</label>
+              <Select id="thematic-field1" style={{ width: '100%' }} value={thematicState.field1 || undefined} placeholder={t('map.thematic.field1')} options={thematicFieldOptions} onChange={(v) => setThematicState((p) => ({ ...p, field1: String(v), enabled: true }))} />
+              <label className="panel-field-label" htmlFor="thematic-field2">{t('map.thematic.field2')}</label>
+              <Select id="thematic-field2" allowClear style={{ width: '100%' }} value={thematicState.field2 ?? undefined} placeholder={t('map.thematic.field2')} options={thematicFieldOptions} onChange={(v) => setThematicState((p) => ({ ...p, field2: v ? String(v) : null }))} />
+              <div className="panel-note">{t('map.thematic.hint')}</div>
+              {thematicState.enabled && thematicState.field1 ? (
+                <>
+                  <div className="panel-section-title">{t('map.thematic.legend')}</div>
+                  <div className="thematic-legend">
+                    {thematicResult.legend.map((item) => (
+                      <div key={item.key} className="thematic-legend-item"><span style={{ background: item.color }} /><strong>{item.label}</strong><small>{item.count}</small></div>
+                    ))}
+                  </div>
+                </>
+              ) : <Alert type="info" showIcon title={t('map.thematic.required')} />}
             </div>
-            <Descriptions
-              bordered size="small" column={{ xs: 1, sm: 2 }}
-              items={[
-                { key: 'code', label: 'کد شناسایی', children: <strong dir="ltr">{p.businessCode}</strong> },
-                { key: 'area', label: 'امور', children: p.areaTitle ? `${p.areaTitle} (${p.areaCode ?? '—'})` : '—' },
-                { key: 'type', label: 'نوع عارضه', children: `${type?.title ?? p.typeCode} (${p.typeCode})` },
-                { key: 'layer', label: 'لایه', children: layer?.title ?? p.layerCode },
-                { key: 'geom', label: 'هندسه', children: geometrySummary(infoFeature.geometry) },
-                { key: 'source', label: 'منبع تغییر', children: p.isLocal ? 'ویرایش محلی در نسخه خصوصی' : 'نسخه منتشرشده (مرجع)' },
-                ...schemaFields.map((field) => ({
-                  key: `attr-${field.key}`,
-                  label: `${field.title}${field.unit ? ` (${field.unit})` : ''}`,
-                  children: formatAttr(field, p.attrs?.[field.key]),
-                })),
-                ...extraKeys.map((key) => ({ key: `extra-${key}`, label: key, children: attrText(p.attrs?.[key]) })),
-              ]}
-            />
-            <div className="soft-text feature-info-hint">این اطلاعات از نسخه فعال (اصلی یا نسخه خصوصی) خوانده شده و شامل همه فیلدهای ثبت‌شده این تجهیز است.</div>
-          </Modal>
-        );
-      })() : null}
+          ) : null}
 
-      {/* ---------- Create feature modal (after drawing) ---------- */}
-      {pendingCreate ? (() => {
-        const layer = layerById.get(pendingCreate.layerId);
-        const type = layer ? typeById.get(layer.typeId) : undefined;
-        if (!layer || !type) {
-          return (
-            <Modal open title="افزودن عارضه" onCancel={() => setPendingCreate(null)} footer={<Button onClick={() => setPendingCreate(null)}>بستن</Button>}>
-              <Alert type="error" showIcon title="نوع عارضه مربوط به این لایه در کاتالوگ یافت نشد؛ امکان ثبت وجود ندارد." />
-            </Modal>
-          );
-        }
-        if (!type.schema) {
-          return (
-            <Modal open title="افزودن عارضه" onCancel={() => setPendingCreate(null)} footer={<Button onClick={() => setPendingCreate(null)}>بستن</Button>}>
-              <Alert type="error" showIcon title="طرح‌واره (Schema) این نوع عارضه تعریف نشده است؛ امکان ثبت وجود ندارد." />
-            </Modal>
-          );
-        }
-        return (
-          <FeatureFormModal
-            open title={`افزودن ${GEOMETRY_LABEL[layer.geometryKind] ?? 'عارضه'} جدید به لایه «${layer.title}»`}
-            okText="ثبت عارضه" busy={mutationBusy} schema={type.schema}
-            templates={canUseTemplates ? targetTemplates : undefined}
-            areas={areas}
-            onCancel={() => { if (!mutationBusy) setPendingCreate(null); }}
-            onSubmit={(values) => { void submitCreate(values); }}
-          />
-        );
-      })() : null}
-
-      {/* ---------- Bulk create modal (shared attrs/template for drawn geometries) ---------- */}
-      {bulkModalOpen && targetLayer && typeById.get(targetLayer.typeId)?.schema ? (
-        <FeatureFormModal
-          open title={`ثبت گروهی ${faNum(bulkGeometries.length)} عارضه در لایه «${targetLayer.title}»`}
-          okText="ثبت گروهی" busy={mutationBusy} schema={typeById.get(targetLayer.typeId)!.schema!}
-          templates={canUseTemplates ? targetTemplates : undefined}
-          areas={areas}
-          codeLabel="پیشوند کد شناسایی (کدها با 001، 002 … شماره‌گذاری می‌شوند)" codePlaceholder="مثلاً T-BULK"
-          onCancel={() => { if (!mutationBusy) setBulkModalOpen(false); }}
-          onSubmit={(values) => { void submitBulk(values); }}
-        />
-      ) : null}
-
-      {/* ---------- Edit attributes modal ---------- */}
-      {attrEditor && selectedType?.schema ? (
-        <FeatureFormModal
-          open title={`ویرایش مشخصات عارضه «${attrEditor.properties.businessCode}»`}
-          okText="ذخیره تغییرات" busy={mutationBusy} schema={selectedType.schema}
-          initialBusinessCode={attrEditor.properties.businessCode} initialAttrs={attrEditor.properties.attrs ?? {}}
-          areas={areas} initialAreaId={attrEditor.properties.areaId ?? undefined}
-          onCancel={() => { if (!mutationBusy) setAttrEditor(null); }}
-          onSubmit={(values) => { void submitAttrEdit(values); }}
-        />
-      ) : null}
-
-      {/* ---------- Capture composite template from the drawn model in the active private branch ---------- */}
-      <Modal
-        open={captureOpen} width={680} title="ثبت قالب ترکیبی از مدل ترسیم‌شده" okText="ثبت قالب" cancelText="انصراف"
-        confirmLoading={captureBusy} onOk={() => { void submitCaptureTemplate(); }}
-        onCancel={() => { if (!captureBusy) setCaptureOpen(false); }} destroyOnHidden
-      >
-        <Alert
-          type="info" showIcon style={{ marginBottom: 12 }}
-          title="مدل نمونه را یک‌بار در نسخه خصوصی فعال ترسیم کنید"
-          description="تجهیز والد (مثلاً پست) و همه تجهیزات همراه آن (مثلاً یک یا چند ترانسفورماتور) را در همین نسخه با ابزار درج رسم کنید؛ سپس در این پنجره والد و فرزندان را انتخاب کنید. موقعیت و شکل فرزندان نسبت به والد ذخیره می‌شود و هر بار درج با این قالب، همه تجهیزات با همان چیدمان ساخته می‌شوند."
-        />
-        <Form form={captureForm} layout="vertical" requiredMark={false} autoComplete="off">
-          <Form.Item name="name" label="نام قالب" rules={[{ required: true, whitespace: true, message: 'نام قالب را وارد کنید' }, { max: 200, message: 'نام حداکثر ۲۰۰ نویسه است' }]}>
-            <Input maxLength={200} placeholder="مثلاً پست ۲۳۰ کیلوولت با دو ترانسفورماتور" />
-          </Form.Item>
-          <Form.Item name="description" label="توضیح (اختیاری)">
-            <Input.TextArea rows={2} maxLength={1000} placeholder="مثلاً قالب پست همراه با ترانسفورماتورهای داخل آن" />
-          </Form.Item>
-          <Form.Item name="parentFeatureId" label="تجهیز والد (عارضه اصلی)" rules={[{ required: true, message: 'تجهیز والد را انتخاب کنید' }]}>
-            <Select
-              showSearch optionFilterProp="label" options={captureFeatureOptions} placeholder="مثلاً پست ترسیم‌شده"
-              aria-label="انتخاب تجهیز والد قالب"
-              onChange={(parentId) => {
-                const current = (captureForm.getFieldValue('childFeatureIds') as string[] | undefined) ?? [];
-                if (current.includes(parentId)) captureForm.setFieldValue('childFeatureIds', current.filter((id) => id !== parentId));
-              }}
-            />
-          </Form.Item>
-          <Form.Item
-            name="childFeatureIds" label="تجهیزات فرزند — هر تعداد تجهیز که همراه والد درج شود"
-            rules={[{ required: true, message: 'حداقل یک تجهیز فرزند انتخاب کنید' }]}
-          >
-            <Select
-              mode="multiple" showSearch optionFilterProp="label" options={captureFeatureOptions}
-              placeholder="مثلاً ترانسفورماتورها و سایر تجهیزات همراه"
-              aria-label="انتخاب تجهیزات فرزند قالب"
-            />
-          </Form.Item>
-          <Alert type="warning" showIcon title="تجهیز والد را به‌عنوان فرزند انتخاب نکنید؛ در صورت انتخاب، به‌صورت خودکار حذف می‌شود. قالب برای همه کاربران دارای مجوز درج قابل استفاده است." />
-        </Form>
-      </Modal>
-
-      {/* ---------- New private branch modal ---------- */}
-      <Modal
-        open={newBranchOpen} title="ایجاد نسخه خصوصی جدید" okText="ایجاد نسخه" cancelText="انصراف" confirmLoading={branchBusy}
-        onOk={() => newBranchForm.submit()} onCancel={() => { if (!branchBusy) setNewBranchOpen(false); }} forceRender destroyOnHidden={false}
-      >
-        <Form form={newBranchForm} layout="vertical" requiredMark={false} onFinish={createBranch} autoComplete="off">
-          <div className="form-hint">تغییرات شما ابتدا در نسخه خصوصی ذخیره می‌شود و تا زمان ثبت (Post) روی داده‌های اصلی و سایر کاربران اثری ندارد.</div>
-          <Form.Item name="name" label="نام نسخه خصوصی" rules={[{ required: true, whitespace: true, message: 'نام نسخه خصوصی را وارد کنید' }, { max: 200, message: 'نام حداکثر ۲۰۰ نویسه است' }]}>
-            <Input maxLength={200} placeholder="مثلاً اصلاح شبکه منطقه ۳ — کاربر" autoComplete="off" />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* ---------- Reconcile / resolve / post dialog ---------- */}
-      <Modal
-        open={versionOpen} width={conflicts.length > 0 ? 780 : 580} maskClosable={false} keyboard={!versionBusy} closable={!versionBusy}
-        title={postResult ? 'نتیجه ثبت نسخه خصوصی' : conflicts.length > 0 ? `رفع تعارض نسخه «${activeBranch?.name ?? plan?.branchName ?? ''}»` : `همگام‌سازی و ثبت نسخه «${plan?.branchName ?? activeBranch?.name ?? ''}»`}
-        onCancel={() => { if (!versionBusy) resetVersionDialog(); }}
-        footer={postResult ? [<Button key="close" type="primary" onClick={resetVersionDialog}>بستن</Button>] : conflicts.length > 0 ? [
-          <Button key="cancel" disabled={versionBusy === 'resolve'} onClick={resetVersionDialog}>انصراف</Button>,
-          <Button key="resolve" type="primary" loading={versionBusy === 'resolve'} disabled={!allResolved} onClick={() => { void resolveConflicts(); }}>اعمال انتخاب‌ها</Button>,
-        ] : plan ? [
-          <Button key="cancel" disabled={versionBusy === 'post'} onClick={resetVersionDialog}>انصراف</Button>,
-          <Button key="post" type="primary" icon={<CloudUploadOutlined />} loading={versionBusy === 'post'} onClick={() => { void doPost(); }}>ثبت نسخه (Post)</Button>,
-        ] : [<Button key="cancel" disabled={versionBusy === 'reconcile'} onClick={resetVersionDialog}>انصراف</Button>]}
-      >
-        {versionError ? <Alert type="error" showIcon title="عملیات ناموفق بود" description={versionError} style={{ marginBottom: 12 }} /> : null}
-
-        {postResult ? (
-          <>
-            <Result
-              status="success" icon={<CheckCircleOutlined style={{ color: '#2f8f5b' }} />}
-              title="نسخه خصوصی با موفقیت ثبت و منتشر شد"
-              subTitle={postResult.message || `تغییرات نسخه «${postedBranchName}» روی داده‌های اصلی اعمال شد و نسخه خصوصی بسته شد.`}
-            />
-            <Descriptions bordered size="small" column={1} items={[
-              { key: 'branch', label: 'نسخه خصوصی', children: postedBranchName || '—' },
-              { key: 'revision', label: 'بازنگری جدید (Revision)', children: postResult.revision !== undefined && postResult.revision !== null ? <strong>{faNum(postResult.revision)}</strong> : '—' },
-              { key: 'layers', label: 'لایه‌های تأثیرگرفته', children: postResult.affectedLayers.length > 0 ? <Space wrap size={4}>{postResult.affectedLayers.map((l) => <Tag key={l} color="blue">{layerById.get(l)?.title ?? l}</Tag>)}</Space> : '—' },
-            ]} />
-            <Alert style={{ marginTop: 12 }} type="info" showIcon title="نسخه کاری به «نسخه اصلی (DEFAULT)» بازگشت و داده‌های نقشه با آخرین بازنگری مرجع بارگذاری شد." />
-          </>
-        ) : conflicts.length > 0 && reconcile ? (
-          <>
-            <Alert
-              type="warning" showIcon style={{ marginBottom: 12 }}
-              title={`${faNum(conflicts.length)} تعارض بین نسخه خصوصی شما و بازنگری ${faNum(reconcile.targetRevision)} سرور پیدا شد`}
-              description="برای هر تعارض مشخص کنید کدام مقدار (نسخه محلی شما یا نسخه سرور) در نسخه نهایی نگه داشته شود. تا انتخاب همه موارد، امکان ادامه وجود ندارد."
-            />
-            <Space wrap style={{ marginBottom: 12 }}>
-              <Button size="small" onClick={() => setResolutions(Object.fromEntries(conflicts.map((c, i) => [conflictKey(c, i), 'local' as const])))}>انتخاب «محلی» برای همه</Button>
-              <Button size="small" onClick={() => setResolutions(Object.fromEntries(conflicts.map((c, i) => [conflictKey(c, i), 'remote' as const])))}>انتخاب «سرور» برای همه</Button>
-              <span className="soft-text">انتخاب‌شده: {faNum(conflicts.filter((c, i) => !!resolutions[conflictKey(c, i)]).length)} از {faNum(conflicts.length)}</span>
-            </Space>
-            <div className="conflict-list">
-              {conflicts.map((conflict, index) => {
-                const key = conflictKey(conflict, index);
-                return (
-                  <div className="conflict-item" key={key}>
-                    <div className="conflict-head">
-                      <strong dir="ltr">{conflict.businessCode || conflict.objectId}</strong>
-                      <span>{conflict.message || 'این عارضه در نسخه شما و سرور به شکل متفاوتی تغییر کرده است.'}</span>
+          {panel === 'profiles' ? (
+            <div className="panel-stack profiles-drawer">
+              {!canProfiles ? <Alert type="warning" showIcon title={t('map.profiles.loginRequired')} /> : (
+                <>
+                  <Alert type="info" showIcon title={t('map.profiles.savedIncludes')} />
+                  <div className="current-profile-card">
+                    <div><small>{t('map.profiles.current')}</small><strong>{activeProfile ? activeProfile.name : t('map.basemap.none')}</strong>{activeProfile ? <Tag color={activeProfile.isSystem ? 'blue' : 'green'}>{activeProfile.isSystem ? t('map.profiles.system') : t('map.profiles.own')}</Tag> : null}</div>
+                    <Space wrap>
+                      <Button type="primary" size="small" icon={<SaveOutlined />} loading={savingProfile} onClick={() => { void quickSaveProfile(); }}>{t('map.profiles.saveCurrent')}</Button>
+                      <Button size="small" icon={<PlusOutlined />} onClick={() => { setSaveProfileName(activeProfile && !activeProfile.isSystem ? `${activeProfile.name} - ${language === 'en' ? 'copy' : 'کپی'}` : ''); setSaveProfileOpen(true); }}>{t('map.profiles.saveAs')}</Button>
+                    </Space>
+                  </div>
+                  {systemProfile ? (
+                    <div className="profile-card">
+                      <div><Tag color="blue">{t('map.profiles.system')}</Tag><strong>{systemProfile.name}</strong><small>{systemProfile.description}</small></div>
+                      <Space wrap><Button size="small" type={activeProfileId === systemProfile.id ? 'primary' : 'default'} onClick={() => { applyProfile(systemProfile); message.success(t('map.profiles.loaded')); }}>{t('map.profiles.load')}</Button><Button size="small" icon={<CopyOutlined />} onClick={() => { void copyProfile(systemProfile); }}>{t('map.profiles.copy')}</Button></Space>
                     </div>
-                    <Radio.Group
-                      className="conflict-radio" value={resolutions[key]} onChange={(e) => setResolutions((prev) => ({ ...prev, [key]: e.target.value }))}
-                      aria-label={`انتخاب راه‌حل تعارض ${conflict.businessCode || conflict.objectId}`}
-                      options={[
-                        { value: 'local', label: 'نگه‌داشتن نسخه من (محلی)' },
-                        { value: 'remote', label: 'پذیرش نسخه سرور (راه دور)' },
-                      ]}
-                    />
-                    <div className="conflict-values">
-                      <div><span className="conflict-label">پایه (Base)</span><pre dir="ltr">{prettyJson(conflict.base)}</pre></div>
-                      <div><span className="conflict-label">نسخه من (Local)</span><pre dir="ltr">{prettyJson(conflict.local)}</pre></div>
-                      <div><span className="conflict-label">نسخه سرور (Remote)</span><pre dir="ltr">{prettyJson(conflict.remote)}</pre></div>
+                  ) : null}
+                  <div className="panel-section-title">{t('map.profiles.own')}</div>
+                  {ownProfiles.length === 0 ? <div className="panel-note">{t('map.profiles.noProfiles')}</div> : ownProfiles.map((profile) => (
+                    <div key={profile.id} className={`profile-card${activeProfileId === profile.id ? ' active' : ''}`}>
+                      <div><strong>{profile.name}</strong>{profile.isDefault ? <Tag color="gold">{t('map.profiles.setDefault')}</Tag> : null}<small>{profile.description || formatDateTime(profile.updatedAtUtc, language)}</small></div>
+                      <Space wrap>
+                        <Button size="small" type={activeProfileId === profile.id ? 'primary' : 'default'} onClick={() => { applyProfile(profile); message.success(t('map.profiles.loaded')); }}>{t('map.profiles.load')}</Button>
+                        <Button size="small" icon={<CopyOutlined />} onClick={() => { void copyProfile(profile); }}>{t('map.profiles.copy')}</Button>
+                        {!profile.isDefault ? <Button size="small" onClick={() => { void setDefaultProfile(profile); }}>{t('map.profiles.setDefault')}</Button> : null}
+                        <Button size="small" danger icon={<DeleteOutlined />} onClick={() => deleteProfile(profile)}>{t('map.profiles.delete')}</Button>
+                      </Space>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {panel === 'external' ? (
+            <div className="panel-stack external-drawer">
+              <div className="panel-note">{t('map.external.desc')}</div>
+              {!canImport ? <Alert type="warning" showIcon title={language === 'en' ? 'File import permission (WebGIS.Field.Import) is required.' : 'مجوز ورود داده (WebGIS.Field.Import) برای بارگذاری لازم است.'} /> : null}
+              <input type="file" multiple accept=".zip,.shp,.shx,.dbf,.prj,.cpg,.kml,.kmz,.geojson,.json" className="visually-hidden" aria-label={t('map.external.uploadZip')} onChange={(e) => handleExternalInput(e, 'package')} ref={(el) => { zipInputRef.current = el; }} />
+              <input type="file" multiple className="visually-hidden" aria-label={t('map.external.uploadGdb')} ref={(el) => { folderInputRef.current = el; if (el) { el.setAttribute('webkitdirectory', ''); el.setAttribute('directory', ''); } }} onChange={(e) => handleExternalInput(e, 'folder')} />
+              <div className="external-upload-actions">
+                <Button type="primary" icon={<CloudUploadOutlined />} loading={uploadingExternal} disabled={!canImport} onClick={() => zipInputRef.current?.click()}>{t('map.external.uploadZip')}</Button>
+                <Button icon={<FolderOpenOutlined />} loading={uploadingExternal} disabled={!canImport} onClick={() => folderInputRef.current?.click()}>{t('map.external.uploadGdb')}</Button>
+              </div>
+              <div className="panel-note">{t('map.external.pkgHint')} {uploadingExternal ? <Spin size="small" /> : null}</div>
+              <div className="panel-section-title">{t('map.external.title')}</div>
+              {externalLayers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.external.noLayers')} /> : externalLayers.map(({ pref, layer }) => {
+                const visible = pref.visible !== false;
+                return (
+                  <div key={layer.id} className="external-card">
+                    <div className="external-card-head">
+                      <Checkbox checked={visible} onChange={(e) => updateExternal(layer.id, { visible: e.target.checked })} aria-label={`${t('map.external.visibility')} ${pref.title}`} />
+                      <div className="external-card-title"><strong>{pref.title || layer.title}</strong><small dir="ltr">{pref.filename} · {formatDateTime(pref.createdAtUtc, language, false)}</small></div>
+                      <Tag>{layer.geometryKind}</Tag>
+                    </div>
+                    <div className="external-card-actions">
+                      <label className="color-inline">{t('map.external.color')}<input type="color" value={pref.color ?? '#0284c7'} onChange={(e) => updateExternal(layer.id, { color: e.target.value })} /></label>
+                      <Button size="small" icon={<AimOutlined />} onClick={() => { updateExternal(layer.id, { visible: true }); window.setTimeout(() => fitExternalLayerById(layer.id), 80); }}>{t('map.external.zoom')}</Button>
+                      <Button size="small" danger icon={<DeleteOutlined />} onClick={() => removeExternal(layer.id)}>{t('map.external.remove')}</Button>
                     </div>
                   </div>
                 );
               })}
             </div>
-          </>
-        ) : plan ? (
-          <>
-            <Result
-              status="success" icon={<CheckCircleOutlined style={{ color: '#2f8f5b' }} />}
-              title="برنامه ثبت نسخه آماده است"
-              subTitle={`نسخه «${plan.branchName}» با بازنگری مرجع ${faNum(plan.targetRevision)} همگام شده و آماده انتشار روی داده‌های اصلی است.`}
-            />
-            <Descriptions bordered size="small" column={1} items={[
-              { key: 'branch', label: 'نسخه خصوصی', children: plan.branchName },
-              { key: 'target', label: 'بازنگری مقصد (Target Revision)', children: faNum(plan.targetRevision) },
-              { key: 'plan', label: 'شناسه برنامه (Plan)', children: plan.planId ? <span dir="ltr" className="mono">{plan.planId}</span> : <span className="muted">در زمان ثبت توسط سرور ایجاد می‌شود</span> },
-            ]} />
-            <Alert style={{ marginTop: 12 }} type="info" showIcon title="با زدن «ثبت نسخه (Post)» تغییرات این نسخه خصوصی روی داده‌های اصلی منتشر و نسخه خصوصی بسته می‌شود." />
-          </>
-        ) : (
-          <div className="center-pad"><Spin tip={versionBusy === 'reconcile' ? 'در حال بررسی تعارض‌ها با آخرین بازنگری سرور…' : 'در حال آماده‌سازی…'}><div style={{ height: 72, width: 260 }} /></Spin></div>
-        )}
-      </Modal>
+          ) : null}
 
-      {/* ---------- Layer symbology editor ---------- */}
-      {styleEditorLayer ? (() => {
-        const kind = styleEditorLayer.geometryKind;
-        const isPoint = kind === 'Point';
-        const isLine = kind === 'LineString';
-        const isPolygon = kind === 'Polygon';
-        return (
-          <Modal
-            open title={`سیمبولوژی لایه «${styleEditorLayer.title}»`} okText="ذخیره سیمبولوژی" cancelText="انصراف"
-            confirmLoading={styleSaving} onOk={() => { void saveLayerStyle(); }} onCancel={() => { if (!styleSaving) setStyleEditorId(null); }}
-            width={660} destroyOnHidden
-          >
-            <div className="symbology-editor">
-              <div className="symbology-preview-box">
-                <div className="symbology-preview"><StylePreview style={styleDraft} geometryKind={kind} size={78} /></div>
-                <div>
-                  <strong>پیش‌نمایش نماد</strong>
-                  <div className="soft-text">تغییرات قبل از ذخیره در این کادر دیده می‌شود؛ پس از ذخیره روی نقشه و راهنمای لایه‌ها اعمال می‌شود.</div>
-                </div>
+          {panel === 'coords' ? (
+            <div className="panel-stack coords-drawer">
+              <div className="coord-live-card">
+                <small>{t('map.coords.live')}</small>
+                <strong dir="ltr">{liveCoords ? `${liveCoords[1].toFixed(6)} , ${liveCoords[0].toFixed(6)}` : '—'}</strong>
+                <Button size="small" icon={<CopyOutlined />} disabled={!liveCoords} onClick={() => { if (liveCoords) { void navigator.clipboard?.writeText(`${liveCoords[1].toFixed(6)},${liveCoords[0].toFixed(6)}`); message.success(t('map.coords.copied')); } }}>{t('map.coords.copy')}</Button>
               </div>
-              <div className="symbology-grid">
-                {isPoint ? (
-                  <div className="form-field symbology-file-field">
-                    <label className="map-field-label" htmlFor="symbology-png">تصویر PNG نماد نقطه</label>
-                    <input
-                      id="symbology-png" type="file" accept="image/png" onChange={handleMarkerFile}
-                      aria-label="فایل PNG نماد نقطه" className="symbology-file-input"
-                    />
-                    <div className="soft-text">فقط PNG تا ۵۱۲ کیلوبایت و ابعاد حداکثر ۱۰۲۴×۱۰۲۴؛ تصویر PNG بر شکل برداری اولویت دارد و در صورت نبود تصویر، شکل و رنگ برداری استفاده می‌شود.</div>
-                    {styleDraft.markerImage ? (
-                      <Button size="small" danger icon={<DeleteOutlined />} onClick={() => setStyleDraft((prev) => ({ ...prev, markerImage: '' }))}>
-                        حذف تصویر PNG (بازگشت به نماد برداری)
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
-                {isPoint && !styleDraft.markerImage ? (
-                  <div className="form-field">
-                    <label className="map-field-label" htmlFor="symbology-shape">شکل نماد</label>
-                    <Select
-                      id="symbology-shape" aria-label="شکل نماد" value={styleDraft.markerShape} options={MARKER_SHAPE_OPTIONS} style={{ width: '100%' }}
-                      onChange={(value) => setStyleDraft((prev) => ({ ...prev, markerShape: value }))}
-                    />
-                  </div>
-                ) : null}
-                {isPoint && !styleDraft.markerImage ? (
-                  <ColorField
-                    label="رنگ نماد" value={styleDraft.fillColor}
-                    onChange={(color) => setStyleDraft((prev) => ({ ...prev, fillColor: color }))}
-                  />
-                ) : null}
-                {isPolygon ? (
-                  <ColorField
-                    label="رنگ پر" value={styleDraft.fillColor}
-                    onChange={(color) => setStyleDraft((prev) => ({ ...prev, fillColor: color }))}
-                  />
-                ) : null}
-                {!styleDraft.markerImage ? (
-                  <>
-                    <ColorField
-                      label={isLine ? 'رنگ خط' : 'رنگ حاشیه'} value={styleDraft.strokeColor}
-                      onChange={(color) => setStyleDraft((prev) => ({ ...prev, strokeColor: color, ...(isLine ? { color } : {}) }))}
-                    />
-                    {isLine || isPolygon ? (
-                      <div className="form-field">
-                        <label className="map-field-label" htmlFor="symbology-dash">نوع خط</label>
-                        <Select
-                          id="symbology-dash" aria-label="نوع خط" value={styleDraft.lineDash} options={LINE_DASH_OPTIONS} style={{ width: '100%' }}
-                          onChange={(value) => setStyleDraft((prev) => ({ ...prev, lineDash: value }))}
-                        />
-                      </div>
-                    ) : null}
-                    <div className="form-field">
-                      <label className="map-field-label">{isLine ? 'ضخامت خط (px)' : 'ضخامت حاشیه (px)'}</label>
-                      <InputNumber
-                        min={0.5} max={20} step={0.5} value={styleDraft.strokeWidth} style={{ width: '100%' }} aria-label="ضخامت خط یا حاشیه"
-                        onChange={(value) => setStyleDraft((prev) => ({ ...prev, strokeWidth: typeof value === 'number' ? value : prev.strokeWidth }))}
-                      />
-                    </div>
-                  </>
-                ) : null}
-                {isPoint ? (
-                  <div className="form-field">
-                    <label className="map-field-label">{styleDraft.markerImage ? 'اندازه نماد PNG (px)' : 'اندازه نماد (px)'}</label>
-                    <InputNumber
-                      min={3} max={30} step={1} value={styleDraft.radius} style={{ width: '100%' }} aria-label="اندازه نماد"
-                      onChange={(value) => setStyleDraft((prev) => ({ ...prev, radius: typeof value === 'number' ? value : prev.radius }))}
-                    />
-                  </div>
-                ) : null}
-                {isPolygon ? (
-                  <div className="form-field">
-                    <label className="map-field-label">شفافیت پر (٪)</label>
-                    <InputNumber
-                      min={5} max={100} step={5} value={Math.round(styleDraft.fillOpacity * 100)} style={{ width: '100%' }} aria-label="شفافیت پر"
-                      onChange={(value) => setStyleDraft((prev) => ({ ...prev, fillOpacity: (typeof value === 'number' ? value : prev.fillOpacity * 100) / 100 }))}
-                    />
-                  </div>
-                ) : null}
-                {isPolygon ? (
-                  <div className="form-field">
-                    <label className="map-field-label" htmlFor="symbology-hatch">الگوی هاشور</label>
-                    <Select
-                      id="symbology-hatch" aria-label="الگوی هاشور" value={styleDraft.hatchPattern} options={HATCH_PATTERN_OPTIONS} style={{ width: '100%' }}
-                      onChange={(value) => setStyleDraft((prev) => ({ ...prev, hatchPattern: value }))}
-                    />
-                  </div>
-                ) : null}
-                {isPolygon && styleDraft.hatchPattern !== 'none' ? (
-                  <>
-                    <ColorField
-                      label="رنگ هاشور" value={styleDraft.hatchColor}
-                      onChange={(color) => setStyleDraft((prev) => ({ ...prev, hatchColor: color }))}
-                    />
-                    <div className="form-field">
-                      <label className="map-field-label">شفافیت هاشور (٪)</label>
-                      <InputNumber
-                        min={5} max={100} step={5} value={Math.round(styleDraft.hatchOpacity * 100)} style={{ width: '100%' }} aria-label="شفافیت هاشور"
-                        onChange={(value) => setStyleDraft((prev) => ({ ...prev, hatchOpacity: (typeof value === 'number' ? value : prev.hatchOpacity * 100) / 100 }))}
-                      />
-                    </div>
-                    <div className="form-field">
-                      <label className="map-field-label">فاصله خطوط هاشور (px)</label>
-                      <InputNumber
-                        min={3} max={24} step={1} value={styleDraft.hatchSpacing} style={{ width: '100%' }} aria-label="فاصله خطوط هاشور"
-                        onChange={(value) => setStyleDraft((prev) => ({ ...prev, hatchSpacing: typeof value === 'number' ? value : prev.hatchSpacing }))}
-                      />
-                    </div>
-                  </>
-                ) : null}
+              <div className="panel-section-title">{t('map.coords.sampleTable')} <Button size="small" icon={<DownloadOutlined />} onClick={() => {
+                const exportRows = centerCoordRows.map((r) => ({ system: r.system, title: language === 'en' ? r.titleEn : r.titleFa, x: r.x, y: r.y }));
+                const html = excelTableHtml(t('map.coords.sampleTable'), [{ key: 'system', title: 'System' }, { key: 'title', title: 'Title' }, { key: 'x', title: 'X' }, { key: 'y', title: 'Y' }], exportRows);
+                downloadBlob(new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' }), 'webgis-coordinates.xls');
+                message.success(t('map.coords.exportExcel'));
+              }}>{t('map.coords.exportExcel')}</Button></div>
+              <Table size="small" pagination={false} rowKey="system" dataSource={centerCoordRows} columns={[
+                { title: t('map.coords.from'), key: 'title', render: (_: unknown, r: typeof centerCoordRows[number]) => language === 'en' ? r.titleEn : r.titleFa },
+                { title: 'X', dataIndex: 'x', key: 'x', render: (v: string) => <span dir="ltr">{v}</span> },
+                { title: 'Y', dataIndex: 'y', key: 'y', render: (v: string) => <span dir="ltr">{v}</span> },
+              ]} />
+              <div className="panel-section-title">{t('map.coords.convert')}</div>
+              <div className="form-row">
+                <label>{t('map.coords.from')}<Select size="small" value={convertFrom} options={[{ value: 'wgs84', label: t('map.coords.wgs84') }, { value: 'webmercator', label: t('map.coords.webmercator') }, { value: 'utm39n', label: t('map.coords.utm39n') }]} onChange={(v) => { const prev = coordinateRows(viewCenter[0], viewCenter[1]).find((r) => r.system === convertFrom); if (prev) { setConvertX(prev.x.replace(/[^0-9.\-]/g, '')); setConvertY(prev.y.replace(/[^0-9.\-]/g, '')); } setConvertFrom(v as CoordinateSystem); }} /></label>
+                <label>{t('map.coords.to')}<Select size="small" value={convertTo} options={[{ value: 'wgs84', label: t('map.coords.wgs84') }, { value: 'webmercator', label: t('map.coords.webmercator') }, { value: 'utm39n', label: t('map.coords.utm39n') }]} onChange={(v) => setConvertTo(v as CoordinateSystem)} /></label>
               </div>
-              <Alert type="info" showIcon title="این سیمبولوژی برای همه تجهیزات این لایه اعمال می‌شود و فقط مدیران با مجوز مدیریت لایه‌ها می‌توانند آن را تغییر دهند." />
+              <div className="form-row">
+                <label>{t('map.coords.inputX')}<Input size="small" value={convertX} onChange={(e) => setConvertX(e.target.value)} dir="ltr" /></label>
+                <label>{t('map.coords.inputY')}<Input size="small" value={convertY} onChange={(e) => setConvertY(e.target.value)} dir="ltr" /></label>
+              </div>
+              <div className={`conversion-result${conversionOutput ? '' : ' invalid'}`}><small>{t('map.coords.output')}</small><strong dir="ltr">{conversionOutput ?? t('map.coords.invalid')}</strong></div>
+              <div className="panel-note">{t('map.savedLocal')}</div>
             </div>
-          </Modal>
-        );
-      })() : null}
+          ) : null}
 
-      {/* ---------- Save map view as profile ---------- */}
-      <Modal
-        open={saveProfileOpen} title="ذخیره نمای فعلی در پروفایل نقشه" okText="ذخیره نما" cancelText="انصراف"
-        confirmLoading={savingProfile} onOk={() => { void saveViewToProfile(); }} onCancel={() => { if (!savingProfile) setSaveProfileOpen(false); }}
-        forceRender destroyOnHidden={false}
-      >
-        <div className="form-hint">محدوده نمایش، سطح زوم، نقشه پایه انتخاب‌شده و لایه‌های پنهان‌شده در پروفایل انتخاب‌شده ذخیره می‌شود تا بعداً با «باز کردن در نقشه» همان نما بازیابی شود.</div>
-        {ownProfiles.length === 0 ? (
-          <Alert type="warning" showIcon title="پروفایل شخصی قابل ویرایشی ندارید" description="ابتدا از صفحه «پروفایل‌های نقشه» یک پروفایل شخصی بسازید یا از پروفایل سیستم نسخه شخصی ذخیره کنید." />
-        ) : (
-          <div className="form-field">
-            <label htmlFor="save-profile-select" className="map-field-label">پروفایل مقصد</label>
-            <Select
-              id="save-profile-select" style={{ width: '100%' }} value={saveProfileId} onChange={setSaveProfileId} aria-label="پروفایل مقصد برای ذخیره نما"
-              placeholder="انتخاب پروفایل شخصی"
-              options={ownProfiles.map((p) => ({ value: p.id, label: `${p.name}${p.isDefault ? ' (پیش‌فرض)' : ''}` }))}
-            />
+          {panel === 'print' ? (
+            <div className="panel-stack print-drawer">
+              <label className="panel-field-label" htmlFor="print-title">{t('map.print.mapTitle')}</label>
+              <Input id="print-title" value={printOptions.title} placeholder={t('nav.map')} onChange={(e) => setPrintOptions((p) => ({ ...p, title: e.target.value }))} />
+              <label className="panel-field-label" htmlFor="print-subtitle">{t('map.print.subtitle')}</label>
+              <Input id="print-subtitle" value={printOptions.subtitle} onChange={(e) => setPrintOptions((p) => ({ ...p, subtitle: e.target.value }))} />
+              <label className="panel-field-label" htmlFor="print-layout">{t('map.print.layout')}</label>
+              <Select id="print-layout" value={printOptions.layout} options={[{ value: 'landscape', label: t('map.print.landscape') }, { value: 'portrait', label: t('map.print.portrait') }]} onChange={(v) => setPrintOptions((p) => ({ ...p, layout: v as 'landscape' | 'portrait' }))} />
+              <Checkbox checked={printOptions.includeLegend} onChange={(e) => setPrintOptions((p) => ({ ...p, includeLegend: e.target.checked }))}>{t('map.print.includeLegend')}</Checkbox>
+              <Checkbox checked={printOptions.includeBasemap} onChange={(e) => setPrintOptions((p) => ({ ...p, includeBasemap: e.target.checked }))}>{t('map.print.includeBasemap')}</Checkbox>
+              <Button type="primary" block icon={<PrinterOutlined />} loading={printBusy} onClick={() => { void preparePrint(); }}>{t('map.print.createPrint')}</Button>
+              <Space wrap>
+                <Button icon={<PrinterOutlined />} disabled={!printPreview} onClick={openPrintWindow}>{t('map.print.printNow')}</Button>
+                <Button icon={<FilePdfOutlined />} onClick={downloadMapPdf}>{t('map.print.downloadPdf')}</Button>
+              </Space>
+              <div className="panel-note">{t('map.print.note')}</div>
+            </div>
+          ) : null}
+        </Drawer>
+      </div>
+
+      <Modal open={detailOpen && !!identifyFeature} onCancel={() => setDetailOpen(false)} title={t('map.popup.title')} footer={<Button type="primary" onClick={() => setDetailOpen(false)}>{t('common.close')}</Button>} width={640}>
+        {identifyFeature && identifyLayer ? (
+          <div className="detail-modal-body">
+            <div className="detail-summary">
+              <span className="popup-symbol" style={{ background: styleColor({ ...(identifyLayer.style ?? {}), ...(layerPrefs[identifyLayer.id]?.style ?? {}) }) }} />
+              <div><strong dir="ltr">{identifyFeature.properties.businessCode}</strong><small>{identifyLayer.title} · {identifyType?.title ?? identifyFeature.properties.typeCode}</small></div>
+            </div>
+            <Table size="small" pagination={false} rowKey="key" dataSource={[
+              { key: 'layer', label: t('common.layer'), value: identifyLayer.title },
+              { key: 'type', label: t('common.type'), value: identifyType?.title ?? identifyFeature.properties.typeCode },
+              { key: 'area', label: t('common.area'), value: identifyFeature.properties.areaTitle ?? '—' },
+              { key: 'state', label: t('common.status'), value: identifyFeature.properties.state },
+              { key: 'geometry', label: t('map.popup.geometry'), value: identifyFeature.geometry?.type ?? '—' },
+              ...Object.entries(identifyFeature.properties.attrs ?? {}).map(([key, value]) => {
+                const field = identifyType?.schema?.fields.find((f) => f.key === key);
+                const display = field?.enumValues?.find((v) => v.code === value)?.title ?? (typeof value === 'boolean' ? (value ? t('common.yes') : t('common.no')) : typeof value === 'object' ? JSON.stringify(value) : String(value));
+                return { key: `attr-${key}`, label: `${field?.title ?? key}${field?.unit ? ` (${field.unit})` : ''}`, value: display };
+              }),
+            ]} columns={[{ title: t('common.field'), dataIndex: 'label', key: 'label', width: 200 }, { title: t('common.value'), dataIndex: 'value', key: 'value', render: (v: string) => <span>{v}</span> }]} />
           </div>
-        )}
-        <div className="soft-text" style={{ marginTop: 10 }}>مرکز فعلی: {(() => { const c = mapRef.current?.getView().getCenter(); if (!c) return '—'; const [lon, lat] = toLonLat(c); return `${faNum(lon.toFixed(4))}° شرقی، ${faNum(lat.toFixed(4))}° شمالی`; })()} · زوم {faNum((mapRef.current?.getView().getZoom() ?? DEFAULT_ZOOM).toFixed(1))}</div>
+        ) : null}
       </Modal>
 
-      <BasemapSelector
-        open={basemapPanelOpen}
-        onClose={() => setBasemapPanelOpen(false)}
-        items={basemaps}
-        selectedId={basemapId}
-        loading={basemapsQuery.isLoading && !basemapsQuery.data}
-        catalogError={basemapsQuery.isError ? apiErrorMessage(basemapsQuery.error, 'دریافت فهرست نقشه‌های پایه ناموفق بود') : null}
-        onRetryCatalog={() => { void basemapsQuery.refetch(); }}
-        notice={basemapNotice}
-        outsideExtent={!!selectedBasemap && basemapViewState.outsideExtent}
-        outsideLevel={!!selectedBasemap && basemapViewState.outsideLevel}
-        onSelect={(id) => { setBasemapNotice(null); setBasemapId(id); }}
-        onGoToExtent={selectedBasemap ? () => {
-          const map = mapRef.current;
-          if (!map) return;
-          map.getView().fit(selectedBasemap.extent as [number, number, number, number], { padding: [50, 50, 50, 50], duration: 350 });
-        } : undefined}
-      />
-
-      <Modal
-        open={!!printConfirm} title="تأیید ادامه چاپ" okText="ادامه بدون نقشه پایه" cancelText="انصراف"
-        onOk={() => { setPrintConfirm(null); void requestPrint(true); }}
-        onCancel={() => setPrintConfirm(null)}
-        forceRender
-      >
-        <Alert type="warning" showIcon title={printConfirm?.message ?? 'ادامه چاپ بدون نقشه پایه نیازمند تأیید است'} />
-        <div className="soft-text" style={{ marginTop: 10 }}>در صورت ادامه، انتساب و اطلاعات منبع قبلی حذف می‌شود و خلاصه چاپ صریحاً «بدون پس‌زمینه» خواهد بود.</div>
+      <Modal open={saveProfileOpen} onCancel={() => setSaveProfileOpen(false)} title={t('map.profiles.saveAs')} okText={t('common.save')} cancelText={t('common.cancel')} confirmLoading={savingProfile} onOk={() => { void saveProfileNow(); }}>
+        <p className="panel-note">{t('map.profiles.savedIncludes')}</p>
+        <label className="panel-field-label" htmlFor="profile-name-input">{t('map.profiles.name')}</label>
+        <Input id="profile-name-input" value={saveProfileName} maxLength={200} onChange={(e) => setSaveProfileName(e.target.value)} onPressEnter={() => { void saveProfileNow(); }} autoFocus />
       </Modal>
 
-      <Modal
-        open={!!printPlan} title="خلاصه قرارداد چاپ" footer={[<Button key="close" type="primary" onClick={() => setPrintPlan(null)}>بستن</Button>]}
-        onCancel={() => setPrintPlan(null)} forceRender
-      >
-        {printPlan?.basemap ? (
-          <Descriptions column={1} bordered size="small">
-            <Descriptions.Item label="شناسه منبع">{printPlan.basemap.id}</Descriptions.Item>
-            <Descriptions.Item label="بازنگری">{faNum(printPlan.basemap.revision)}</Descriptions.Item>
-            <Descriptions.Item label="انتساب منبع">{printPlan.basemap.attribution}</Descriptions.Item>
-            <Descriptions.Item label="CRS">{printPlan.crs}</Descriptions.Item>
-            <Descriptions.Item label="گستره">{printPlan.extent.map((v) => faNum(Math.round(v))).join(' ، ')}</Descriptions.Item>
-          </Descriptions>
-        ) : (
-          <Alert type="warning" showIcon title="چاپ بدون پس‌زمینه" description={printPlan?.warning ?? 'برای این چاپ نقشه پایه‌ای لحاظ نمی‌شود.'} />
-        )}
-        <div className="soft-text" style={{ marginTop: 12 }}>
-          این خلاصه، قرارداد امن چاپ را برای موتور چاپ آماده می‌کند؛ انتشار فایل یا PDF در دامنه این ماژول نیست. انتساب از منبع معتبر سمت سرور خوانده شده و URL یا رمز از مرورگر پذیرفته نشده است.
-        </div>
+      <Modal open={printPreviewOpen} onCancel={() => setPrintPreviewOpen(false)} width={980} title={t('map.print.preview')} footer={[
+        <Button key="close" onClick={() => setPrintPreviewOpen(false)}>{t('common.close')}</Button>,
+        <Button key="pdf" icon={<FilePdfOutlined />} onClick={downloadMapPdf}>{t('map.print.downloadPdf')}</Button>,
+        <Button key="print" type="primary" icon={<PrinterOutlined />} onClick={openPrintWindow}>{t('map.print.printNow')}</Button>,
+      ]}>
+        {printPreview ? (
+          <div className={`print-sheet-preview layout-${printPreview.layout}`} dir={language === 'en' ? 'ltr' : 'rtl'}>
+            <div className="print-head"><div><h2>{printPreview.title}</h2><p>{printPreview.subtitle}</p></div><small>{printPreview.generatedAt}<br />{printPreview.attribution}</small></div>
+            <img src={printPreview.imageUrl} alt={t('map.print.preview')} />
+            {printPreview.basemapOmitted ? <Alert type="info" showIcon title={t('map.print.basemapOmitted')} /> : null}
+            <div className="print-foot">
+              <div><strong>{t('map.layers.legend')}:</strong><div className="print-legend">{printPreview.legend.map((item) => <span key={item.title}><i style={{ background: item.color }} />{item.title}</span>)}</div></div>
+              <div className="print-meta"><span className="north-arrow">▲<small>{t('map.print.north')}</small></span><span><strong>{t('map.print.scale')}</strong><br /><span dir="ltr">{printPreview.scaleText}</span></span></div>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

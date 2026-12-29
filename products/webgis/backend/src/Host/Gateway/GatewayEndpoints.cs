@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.SignalR;
@@ -9,6 +10,9 @@ using WebGis.Host.Data;
 using static WebGis.Host.Gateway.GatewayDefaults;
 
 namespace WebGis.Host.Gateway;
+
+public sealed record DirectLoginRequest(string? Username, string? Password, string? CaptchaId, string? CaptchaCode);
+public sealed record DirectOtpRequest(Guid ChallengeId, string? Code);
 
 public static class GatewayEndpoints
 {
@@ -24,6 +28,10 @@ public static class GatewayEndpoints
         app.MapPost("/api/v1/auth/login", Login).AllowAnonymous();
         app.MapGet("/api/v1/auth/csrf", (HttpContext ctx) => Results.Ok(new { token = IssueCsrf(ctx) })).AllowAnonymous();
         app.MapPost("/api/v1/auth/logout", Logout).RequireAuthorization();
+        app.MapGet("/api/v1/auth/context", DirectContext).AllowAnonymous();
+        app.MapGet("/api/v1/auth/captcha", DirectCaptcha).AllowAnonymous();
+        app.MapPost("/api/v1/auth/direct-login", DirectLogin).AllowAnonymous();
+        app.MapPost("/api/v1/auth/direct-otp", DirectOtp).AllowAnonymous();
         app.MapGet("/api/v1/me", Me).RequireAuthorization();
         app.MapPost("/api/v1/sessions/touch", Touch).RequireAuthorization();
         app.MapPost("/api/v1/sessions/presence", Presence).RequireAuthorization();
@@ -54,13 +62,150 @@ public static class GatewayEndpoints
         return Results.Challenge(new AuthenticationProperties { RedirectUri = target }, [OpenIdConnectDefaults.AuthenticationScheme]);
     }
 
-    private static async Task<IResult> Logout(HttpContext ctx, BffTokenStore tokens)
+    private static async Task<IResult> Logout(HttpContext ctx, BffTokenStore tokens, IHttpClientFactory factory, IConfiguration cfg)
     {
         var sidText = ctx.User.FindFirst("sid")?.Value;
+        if (Guid.TryParse(sidText, out var directSid) && tokens.TryGet(directSid, out var stored) && !string.IsNullOrWhiteSpace(stored.AccessToken))
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/integration/logout");
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", stored.AccessToken);
+                using var client = UamsDirectClient(factory, cfg);
+                await client.SendAsync(request, ctx.RequestAborted);
+            }
+            catch { /* local sign-out must still succeed if UAMS is briefly unavailable */ }
+        }
         if (Guid.TryParse(sidText, out var sid)) tokens.Remove(sid);
         await ctx.SignOutAsync(WebGisCookieScheme);
         ctx.Response.Cookies.Delete(WebGisCsrfMiddleware.CookieName, new CookieOptions { Path = "/" });
         return Results.NoContent();
+    }
+
+    private static HttpClient UamsDirectClient(IHttpClientFactory factory, IConfiguration cfg)
+    {
+        var client = factory.CreateClient();
+        var baseUrl = cfg["Uams:InternalBaseUrl"] is { Length: > 0 } internalUrl ? internalUrl : cfg["Oidc:Authority"] ?? "http://localhost:5080";
+        client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+        client.Timeout = TimeSpan.FromSeconds(15);
+        return client;
+    }
+
+    private static async Task<JsonElement> ReadUamsJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var text = await response.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(text);
+        return doc.RootElement.Clone();
+    }
+
+    private static async Task<IResult> DirectContext(string? username, IHttpClientFactory factory, IConfiguration cfg, CancellationToken ct)
+    {
+        try
+        {
+            using var client = UamsDirectClient(factory, cfg);
+            var path = "api/v1/auth/login-context?subsystem=WEBGIS" + (string.IsNullOrWhiteSpace(username) ? "" : "&username=" + Uri.EscapeDataString(username.Trim()));
+            using var response = await client.GetAsync(path, ct);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            return Results.Text(text, "application/json; charset=utf-8", Encoding.UTF8, (int)response.StatusCode);
+        }
+        catch
+        {
+            return Results.Ok(new { captchaRequired = false, twoFactorRequired = false, unavailable = true });
+        }
+    }
+
+    private static async Task<IResult> DirectCaptcha(IHttpClientFactory factory, IConfiguration cfg, CancellationToken ct)
+    {
+        try
+        {
+            using var client = UamsDirectClient(factory, cfg);
+            using var response = await client.GetAsync("api/v1/integration/captcha?subsystem=WEBGIS", ct);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            return Results.Text(text, "application/json; charset=utf-8", Encoding.UTF8, (int)response.StatusCode);
+        }
+        catch
+        {
+            return Results.Json(new { code = "uams_unavailable", detail = "سرویس هویت UAMS در دسترس نیست" }, statusCode: 503);
+        }
+    }
+
+    private static async Task<IResult> DirectLogin(DirectLoginRequest request, HttpContext ctx, BffTokenStore tokens, IHttpClientFactory factory, IConfiguration cfg, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrEmpty(request.Password))
+            return Results.Ok(new { succeeded = false, code = "invalid_request", message = "نام کاربری و رمز عبور الزامی است" });
+        try
+        {
+            using var client = UamsDirectClient(factory, cfg);
+            var payload = new
+            {
+                username = request.Username.Trim(), password = request.Password, subsystem = "WEBGIS",
+                captchaId = request.CaptchaId, captchaCode = request.CaptchaCode, loginType = "internal"
+            };
+            using var content = new StringContent(JsonSerializer.Serialize(payload, ApiJson.Options), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync("api/v1/integration/login", content, ct);
+            var root = await ReadUamsJsonAsync(response, ct);
+            return await CompleteDirectAsync(ctx, root, tokens);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return Results.Json(new { succeeded = false, code = "uams_unavailable", message = "سرویس هویت UAMS در دسترس نیست" }, statusCode: 503);
+        }
+    }
+
+    private static async Task<IResult> DirectOtp(DirectOtpRequest request, HttpContext ctx, BffTokenStore tokens, IHttpClientFactory factory, IConfiguration cfg, CancellationToken ct)
+    {
+        if (request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code))
+            return Results.Ok(new { succeeded = false, code = "invalid_request", message = "کد تأیید پیامکی را وارد کنید" });
+        try
+        {
+            using var client = UamsDirectClient(factory, cfg);
+            var payload = new { challengeId = request.ChallengeId, code = request.Code.Trim() };
+            using var content = new StringContent(JsonSerializer.Serialize(payload, ApiJson.Options), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync("api/v1/integration/login/otp", content, ct);
+            var root = await ReadUamsJsonAsync(response, ct);
+            return await CompleteDirectAsync(ctx, root, tokens);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return Results.Json(new { succeeded = false, code = "uams_unavailable", message = "سرویس هویت UAMS در دسترس نیست" }, statusCode: 503);
+        }
+    }
+
+    private static async Task<IResult> CompleteDirectAsync(HttpContext ctx, JsonElement root, BffTokenStore tokens)
+    {
+        var succeeded = root.TryGetProperty("succeeded", out var okNode) && okNode.ValueKind == JsonValueKind.True;
+        var result = new Dictionary<string, object?>();
+        foreach (var key in new[] { "succeeded", "code", "message", "requiresTwoFactor", "challengeId", "challengeExpiresAtUtc", "waitSeconds", "accessDenied", "activityTitle" })
+        {
+            if (root.TryGetProperty(key, out var value)) result[key] = value.ValueKind == JsonValueKind.Null ? null : value.Clone();
+        }
+        if (root.TryGetProperty("captcha", out var captcha) && captcha.ValueKind != JsonValueKind.Null) result["captcha"] = captcha.Clone();
+        if (!succeeded) return Results.Ok(result);
+
+        var accessToken = root.TryGetProperty("accessToken", out var tokenNode) ? tokenNode.GetString() : null;
+        var sidText = root.TryGetProperty("sessionId", out var sidNode) ? sidNode.GetString() : null;
+        if (string.IsNullOrWhiteSpace(accessToken) || !Guid.TryParse(sidText, out var sid) || !root.TryGetProperty("user", out var user) || user.ValueKind != JsonValueKind.Object)
+            return Results.Json(new { succeeded = false, code = "invalid_upstream", message = "پاسخ سرویس هویت معتبر نیست" }, statusCode: 502);
+
+        var userId = user.TryGetProperty("id", out var idNode) ? idNode.GetString() ?? "" : "";
+        var username = user.TryGetProperty("username", out var unNode) ? unNode.GetString() ?? "" : "";
+        var displayName = user.TryGetProperty("displayName", out var dnNode) ? dnNode.GetString() ?? username : username;
+        var expiresAt = root.TryGetProperty("expiresAtUtc", out var expNode) && expNode.TryGetDateTime(out var parsedExp) ? parsedExp.ToUniversalTime() : DateTime.UtcNow.AddMinutes(50);
+        tokens.Set(sid, new TokenSet(accessToken, null, expiresAt));
+        var identity = new ClaimsIdentity(
+        [
+            new Claim("sub", userId), new Claim("sid", sid.ToString()), new Claim("preferred_username", username),
+            new Claim("name", displayName), new Claim("display_name", displayName)
+        ], WebGisCookieScheme);
+        await ctx.SignInAsync(WebGisCookieScheme, new ClaimsPrincipal(identity), new AuthenticationProperties
+        {
+            IsPersistent = false, ExpiresUtc = new DateTimeOffset(expiresAt.AddHours(7))
+        });
+        result["succeeded"] = true;
+        result["sessionId"] = sid.ToString();
+        result["user"] = new { id = userId, username, displayName };
+        result.Remove("accessToken");
+        return Results.Ok(result);
     }
 
     private static async Task<IResult> Me(HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)

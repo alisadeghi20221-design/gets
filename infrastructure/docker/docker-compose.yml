@@ -1,7 +1,4 @@
 name: uams
-# Local port note: TCP 5080/5081 fall in a Windows reserved (excluded) port
-# range on this machine, so the host side is published on 15080/15081 instead.
-# The OIDC issuer/authority/redirect URI below are kept in sync with those ports.
 services:
   postgres:
     image: postgis/postgis:18-3.6
@@ -19,22 +16,28 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js"]
+    ports:
+      - "14222:4222"
+    restart: unless-stopped
   uams:
     build:
       context: ../..
       dockerfile: infrastructure/docker/uams.Dockerfile
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      Oidc__Issuer: "http://localhost:15080"
-      # Index 1 = "webgis-bff" client in appsettings.Development.json
-      Oidc__Clients__1__RedirectUris__0: "http://localhost:15081/signin-oidc"
       ConnectionStrings__Uams: "Host=postgres;Port=5432;Database=uams;Username=uams;Password=uams_dev_password"
       Seed__AdminPassword: "${UAMS_ADMIN_PASSWORD:-Admin@12345}"
       Security__OtpPepper: "${UAMS_OTP_PEPPER:-dev-only-otp-pepper-change-before-production-32-bytes}"
+      Security__JwtSigningKey: "${UAMS_JWT_SIGNING_KEY:-dev-only-jwt-signing-key-change-before-production-32-bytes}"
+      MessageBus__Enabled: "true"
+      MessageBus__Url: "nats://nats:4222"
       Audit__CheckpointDirectory: /var/lib/uams/checkpoints
       DataProtection__KeysPath: /var/lib/uams/dataprotection
-      Integration__WebGISOutboxUrl: "http://webgis:8081/api/v1/integration/events"
-      Integration__OutboxHmacSecret: "${UAMS_OUTBOX_HMAC_SECRET:-dev-outbox-hmac-secret-change-before-production-32-bytes}"
+      Sms__ProviderUrl: "${UAMS_SMS_PROVIDER_URL:-}"
+      Sms__ApiKey: "${UAMS_SMS_API_KEY:-}"
       AllowedHosts: "localhost;127.0.0.1;uams"
     volumes:
       - uams_checkpoints:/var/lib/uams/checkpoints
@@ -45,6 +48,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      nats:
+        condition: service_started
     restart: unless-stopped
   webgis-postgres:
     image: postgis/postgis:18-3.6
@@ -76,10 +81,8 @@ services:
       Uams__InternalBaseUrl: "http://uams:8080"
       Integration__UamsOutboxHmacSecret: "${UAMS_OUTBOX_HMAC_SECRET:-dev-outbox-hmac-secret-change-before-production-32-bytes}"
       Dashboard__LinkSigningKey: "dev-dashboard-link-signing-key-change-before-production"
-      Basemap__PreviewSigningKey: "${WEBGIS_BASEMAP_PREVIEW_SIGNING_KEY:-dev-basemap-preview-signing-key-change-before-production}"
-      # The development-only synthetic upstream must call the same container's Kestrel port.
-      Basemap__Connections__local-fixture__BaseUrl: "http://127.0.0.1:8081"
-      DataProtection__KeysPath: "/var/lib/webgis/dataprotection"
+      Database__MigrateOnStartup: "true"
+      Seed__OnStartup: "true"
       AllowedHosts: "localhost;127.0.0.1;webgis"
     volumes:
       - webgis_keys:/var/lib/webgis/dataprotection
@@ -89,7 +92,7 @@ services:
       webgis-postgres:
         condition: service_healthy
       uams:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
 volumes:
   uams_pgdata18:

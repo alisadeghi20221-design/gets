@@ -23,6 +23,13 @@ public sealed class BasemapConfirmPreviewRequest
     public string? PreviewReceipt { get; set; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class BasemapCacheSettingsRequest
+{
+    public int? TtlSeconds { get; set; }
+    public long? MaxBytes { get; set; }
+}
+
 public static class BasemapEndpoints
 {
     public static IEndpointRouteBuilder MapBasemapEndpoints(this IEndpointRouteBuilder app)
@@ -77,6 +84,25 @@ public static class BasemapEndpoints
             await authz.RequireAsync("WebGIS.Administration.Layers", ct);
             ctx.Response.Headers.CacheControl = "private, no-store";
             return Results.Ok(metrics.Snapshot());
+        });
+
+        admin.MapGet("/cache-settings", async (HttpContext ctx, WebGisAuthz authz, BasemapControlService control, CancellationToken ct) =>
+        {
+            await authz.RequireAsync("WebGIS.Administration.Layers", ct);
+            var settings = await control.GetCacheSettingsAsync(ct);
+            ctx.Response.Headers.ETag = settings.ETag;
+            ctx.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(settings);
+        });
+
+        admin.MapPut("/cache-settings", async (BasemapCacheSettingsRequest request, HttpContext ctx, WebGisAuthz authz, BasemapControlService control, CancellationToken ct) =>
+        {
+            await authz.RequireAsync("WebGIS.Administration.Layers", ct);
+            var expected = BasemapControlService.ParseIfMatch(ctx, allowZero: true);
+            var settings = await control.UpdateCacheSettingsAsync(request.TtlSeconds, request.MaxBytes, expected, ct);
+            ctx.Response.Headers.ETag = settings.ETag;
+            ctx.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(settings);
         });
 
         admin.MapPost("/discover", async (BasemapDiscoverRequest request, HttpContext ctx, WebGisAuthz authz, BasemapControlService control, CancellationToken ct) =>

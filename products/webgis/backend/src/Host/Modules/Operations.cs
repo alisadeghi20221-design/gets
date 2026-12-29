@@ -13,6 +13,7 @@ public sealed record ExecuteReportRequest(JsonElement? Parameters);
 public sealed record DeviceWriteRequest(string? Name, string? Username, string? HardwareId, string? CredentialToken, string? Password = null);
 public sealed record DashboardCategoryWrite(string Key, string Title, int SortOrder = 0, bool IsActive = true);
 public sealed record DashboardWrite(Guid CategoryId, string Key, string Title, string? Description, string BiDashboardId, int SortOrder = 0, bool IsActive = true, bool ShowTitle = false, bool ShowBorder = false, bool ShowNativeDateFilter = false, bool ShowManualDateFilter = false, int? RefreshSeconds = null);
+public sealed record DashboardDisplayLinkRequest(string? DateFrom = null, string? DateTo = null);
 
 public static partial class OperationsModule
 {
@@ -158,22 +159,28 @@ public static partial class OperationsModule
         return Results.Ok(new { categories = result });
     }
 
-    private static async Task<IResult> CreateDisplayLink(string key, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, IConfiguration configuration, CancellationToken ct)
+    private static async Task<IResult> CreateDisplayLink(string key, DashboardDisplayLinkRequest? request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         await authz.RequireAsync("WebGIS.Dashboards.View", ct);
         var dashboard = await db.Dashboards.AsNoTracking().FirstOrDefaultAsync(d => d.Key == key && d.IsActive, ct) ?? throw DomainException.NotFound("داشبوردی با این کلید یافت نشد");
         var category = await db.DashboardCategories.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dashboard.CategoryId && c.IsActive, ct) ?? throw DomainException.NotFound("دسته داشبورد فعال نیست");
         var ttl = Math.Clamp(configuration.GetValue("Dashboard:LinkTtlMinutes", 10), 1, 60);
         var expires = DateTime.UtcNow.AddMinutes(ttl);
-        var payload = JsonSerializer.Serialize(new { key = dashboard.Key, bi = dashboard.BiDashboardId, exp = expires, nonce = Guid.NewGuid().ToString("N") }, ApiJson.Options);
+        static string? NormalizeDate(string? value) => DateTime.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed) ? parsed.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+        var dateFrom = NormalizeDate(request?.DateFrom);
+        var dateTo = NormalizeDate(request?.DateTo);
+        var payload = JsonSerializer.Serialize(new { key = dashboard.Key, bi = dashboard.BiDashboardId, exp = expires, nonce = Guid.NewGuid().ToString("N"), from = dateFrom, to = dateTo }, ApiJson.Options);
         var encoded = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
         var secret = configuration["Dashboard:LinkSigningKey"] ?? "webgis-dashboard-dev-link-key";
         var token = encoded + "." + Crypto.Hmac(encoded, secret);
         var baseUrl = configuration["Dashboard:BiBaseUrl"];
+        var dateQuery = !string.IsNullOrWhiteSpace(baseUrl) && (dateFrom is not null || dateTo is not null)
+            ? $"{(dateFrom is not null ? $"&date_from={Uri.EscapeDataString(dateFrom)}" : "")}{(dateTo is not null ? $"&date_to={Uri.EscapeDataString(dateTo)}" : "")}"
+            : "";
         var url = !string.IsNullOrWhiteSpace(baseUrl)
-            ? $"{baseUrl.TrimEnd('/')}/embed/{Uri.EscapeDataString(dashboard.Key)}?access_token={Uri.EscapeDataString(token)}"
+            ? $"{baseUrl.TrimEnd('/')}/embed/{Uri.EscapeDataString(dashboard.Key)}?access_token={Uri.EscapeDataString(token)}{dateQuery}"
             : "/api/v1/dashboards/embed?token=" + Uri.EscapeDataString(token);
-        return Results.Ok(new { key = dashboard.Key, url, showManualDateFilter = dashboard.ShowManualDateFilter, expiresAtUtc = expires });
+        return Results.Ok(new { key = dashboard.Key, url, showManualDateFilter = dashboard.ShowManualDateFilter, expiresAtUtc = expires, dateFrom, dateTo });
     }
 
     private static async Task<IResult> EmbedDashboard(string? token, WebGisDbContext db, IConfiguration configuration, HttpContext ctx, CancellationToken ct)
@@ -182,12 +189,14 @@ public static partial class OperationsModule
         var parts = token.Split('.');
         if (parts.Length != 2 || !Crypto.FixedEquals(Crypto.Hmac(parts[0], configuration["Dashboard:LinkSigningKey"] ?? "webgis-dashboard-dev-link-key"), parts[1]))
             throw DomainException.Forbidden("پیوند نمایش داشبورد معتبر نیست");
-        string key; DateTime exp;
+        string key; DateTime exp; string? dateFrom; string? dateTo;
         try
         {
             using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(parts[0])));
             key = doc.RootElement.GetProperty("key").GetString() ?? "";
             exp = doc.RootElement.GetProperty("exp").GetDateTime();
+            dateFrom = doc.RootElement.TryGetProperty("from", out var fromNode) ? fromNode.GetString() : null;
+            dateTo = doc.RootElement.TryGetProperty("to", out var toNode) ? toNode.GetString() : null;
         }
         catch { throw DomainException.Forbidden("پیوند نمایش داشبورد معتبر نیست"); }
         if (exp <= DateTime.UtcNow) throw DomainException.Forbidden("مهلت پیوند نمایش داشبورد به پایان رسیده است");
@@ -203,6 +212,7 @@ public static partial class OperationsModule
             <body><div class="card"><h1>{{System.Net.WebUtility.HtmlEncode(dashboard.Title)}}</h1><p class="meta">{{System.Net.WebUtility.HtmlEncode(dashboard.Description)}}</p>
             <p>دسته: {{System.Net.WebUtility.HtmlEncode(category.Title)}}</p>
             <p class="meta">این صفحه پیش‌نمایش امن پیوند موقت داشبورد است. سرویس تحلیل خارجی (BI) در این استقرار پیکربندی نشده است؛ برای اتصال واقعی مقدار <code>Dashboard:BiBaseUrl</code> تنظیم شود.</p>
+            <p class="meta">فیلتر تاریخ (میلادی): {{System.Net.WebUtility.HtmlEncode(dateFrom ?? "—")}} تا {{System.Net.WebUtility.HtmlEncode(dateTo ?? "—")}}</p>
             <p class="meta">شناسه داشبورد تحلیلی: {{System.Net.WebUtility.HtmlEncode(dashboard.BiDashboardId)}} · اعتبار پیوند تا {{exp:O}}</p></div></body></html>
             """;
         return Results.Content(html, "text/html; charset=utf-8");

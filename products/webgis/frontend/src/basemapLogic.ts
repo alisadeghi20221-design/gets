@@ -1,4 +1,4 @@
-import type { BasemapCatalogItem, BasemapLevel, MapProfile, MapProfileContent } from './types';
+import type { BasemapCatalogItem, BasemapLevel, LayerStyle, MapProfile, MapProfileContent } from './types';
 
 export const BASEMAP_UNAVAILABLE_MESSAGE = 'نقشه پایه این پروفایل قابل نمایش نیست';
 export const BASEMAP_TILE_ERROR_MESSAGE = 'نقشه پایه در دسترس نیست؛ لایه‌های عملیاتی همچنان قابل استفاده‌اند';
@@ -47,6 +47,84 @@ export function resolveStartupProfile(profiles: MapProfile[]): MapProfile | null
   return profiles.find((p) => p.isOwner && !p.isSystem && p.isDefault)
     ?? profiles.find((p) => p.isSystem)
     ?? null;
+}
+
+/** Maps a user may see and switch between: their own maps plus the shared system default map. */
+export function selectableProfiles(profiles: MapProfile[]): { own: MapProfile[]; system: MapProfile | null } {
+  return {
+    own: profiles.filter((p) => p.isOwner && !p.isSystem),
+    system: profiles.find((p) => p.isSystem) ?? null,
+  };
+}
+
+export function normalizeProfileName(name: string): string {
+  return name.trim();
+}
+
+/** Saving with an existing own map name updates that map (case-insensitive) instead of creating a duplicate. */
+export function findOwnProfileByName(profiles: MapProfile[], name: string): MapProfile | null {
+  const wanted = normalizeProfileName(name).toLowerCase();
+  if (!wanted) return null;
+  return profiles.find((p) => p.isOwner && !p.isSystem && normalizeProfileName(p.name).toLowerCase() === wanted) ?? null;
+}
+
+/** Merges a user's per-layer symbology override over the catalog (system default) style. */
+export function mergeLayerStyle(base?: LayerStyle | null, override?: LayerStyle | null): LayerStyle {
+  return { ...(base ?? {}), ...(override ?? {}) };
+}
+
+/** Effective style for a layer in the active map profile. */
+export function resolveLayerStyle(
+  layerId: string,
+  base: LayerStyle | undefined,
+  styles: Record<string, LayerStyle> | null | undefined,
+): LayerStyle {
+  const override = styles && Object.prototype.hasOwnProperty.call(styles, layerId) ? styles[layerId] : undefined;
+  return override ? mergeLayerStyle(base, override) : { ...(base ?? {}) };
+}
+
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const MARKER_SHAPES = ['circle', 'triangle', 'square', 'diamond', 'star', 'cross'] as const;
+const LINE_DASHES = ['solid', 'dashed', 'dotted'] as const;
+const HATCH_PATTERNS = ['none', 'diagonal', 'cross', 'horizontal', 'vertical', 'dots'] as const;
+const MARKER_IMAGE_PREFIX = 'data:image/png;base64,';
+export const MAX_MARKER_IMAGE_LENGTH = 720 * 1024;
+export const MAX_PROFILE_CONTENT_LENGTH = 2 * 1024 * 1024;
+
+/**
+ * Whitelists profile-stored symbology before it reaches OpenLayers/SVG: unknown keys, malformed colours,
+ * non-PNG marker images and non-numeric values are dropped instead of trusting stored profile JSON.
+ */
+export function normalizeProfileStyles(raw: unknown): Record<string, LayerStyle> {
+  const result: Record<string, LayerStyle> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+  for (const [layerId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const input = value as Record<string, unknown>;
+    const style: LayerStyle = {};
+    for (const key of ['color', 'strokeColor', 'fillColor', 'hatchColor'] as const) {
+      const v = input[key];
+      if (typeof v === 'string' && HEX_COLOR.test(v)) style[key] = v;
+    }
+    for (const key of ['strokeWidth', 'fillOpacity', 'radius', 'hatchOpacity', 'hatchSpacing'] as const) {
+      const v = input[key];
+      if (typeof v === 'number' && Number.isFinite(v)) style[key] = v;
+    }
+    if (typeof input.markerShape === 'string' && (MARKER_SHAPES as readonly string[]).includes(input.markerShape)) {
+      style.markerShape = input.markerShape as LayerStyle['markerShape'];
+    }
+    if (typeof input.lineDash === 'string' && (LINE_DASHES as readonly string[]).includes(input.lineDash)) {
+      style.lineDash = input.lineDash as LayerStyle['lineDash'];
+    }
+    if (typeof input.hatchPattern === 'string' && (HATCH_PATTERNS as readonly string[]).includes(input.hatchPattern)) {
+      style.hatchPattern = input.hatchPattern as LayerStyle['hatchPattern'];
+    }
+    if (typeof input.markerImage === 'string' && input.markerImage.startsWith(MARKER_IMAGE_PREFIX) && input.markerImage.length <= MAX_MARKER_IMAGE_LENGTH) {
+      style.markerImage = input.markerImage;
+    }
+    if (Object.keys(style).length > 0) result[layerId] = style;
+  }
+  return result;
 }
 
 /**

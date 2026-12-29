@@ -10,7 +10,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiWithMeta, ApiError } from '../api';
 import type {
-  BasemapAdminDetail, BasemapAdminListItem, BasemapConnectionsResponse, BasemapRevisionAdmin, BasemapState, BasemapTestResult,
+  BasemapAdminDetail, BasemapAdminListItem, BasemapCacheSettings, BasemapConnectionsResponse, BasemapRevisionAdmin, BasemapState, BasemapTestResult,
 } from '../types';
 import { apiErrorMessage, faNum, formatJalali, showApiError } from '../utils';
 import BasemapPreviewModal from '../components/BasemapPreviewModal';
@@ -33,6 +33,7 @@ function clearOtherProtocolFields(protocol: string | undefined) {
 export default function BasemapAdminPage() {
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
+  const [cacheForm] = Form.useForm();
   const [detail, setDetail] = useState<BasemapAdminDetail | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -44,6 +45,7 @@ export default function BasemapAdminPage() {
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryTick, setDiscoveryTick] = useState(0);
+  const [cacheSaving, setCacheSaving] = useState(false);
 
   const listQuery = useQuery({
     queryKey: ['basemap-admin'],
@@ -52,6 +54,10 @@ export default function BasemapAdminPage() {
   const connectionsQuery = useQuery({
     queryKey: ['basemap-connections'],
     queryFn: () => api<BasemapConnectionsResponse>('/api/webgis/v1/admin/basemaps/connections'),
+  });
+  const cacheSettingsQuery = useQuery({
+    queryKey: ['basemap-cache-settings'],
+    queryFn: () => api<BasemapCacheSettings>('/api/webgis/v1/admin/basemaps/cache-settings'),
   });
   const items = listQuery.data?.items ?? [];
   const connections = connectionsQuery.data?.items ?? [];
@@ -62,12 +68,43 @@ export default function BasemapAdminPage() {
   const layerKey = Form.useWatch('layer', form);
   const matrixSetKey = Form.useWatch('matrixSet', form);
 
+  useEffect(() => {
+    const data = cacheSettingsQuery.data;
+    if (!data) return;
+    cacheForm.setFieldsValue({
+      ttlSeconds: data.ttlSeconds,
+      maxSizeMb: data.maxBytes / (1024 * 1024),
+    });
+  }, [cacheSettingsQuery.data, cacheForm]);
+
   const refreshLists = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['basemap-admin'] }),
       queryClient.invalidateQueries({ queryKey: ['basemaps'] }),
       queryClient.invalidateQueries({ queryKey: ['catalog'] }),
     ]);
+  };
+
+  const saveCacheSettings = async () => {
+    const values = await cacheForm.validateFields();
+    setCacheSaving(true);
+    try {
+      const result = await apiWithMeta<BasemapCacheSettings>('/api/webgis/v1/admin/basemaps/cache-settings', {
+        method: 'PUT',
+        headers: { 'If-Match': cacheSettingsQuery.data?.etag ?? '' },
+        body: {
+          ttlSeconds: values.ttlSeconds,
+          maxBytes: Math.round(values.maxSizeMb * 1024 * 1024),
+        },
+      });
+      queryClient.setQueryData(['basemap-cache-settings'], result.data);
+      message.success('تنظیمات کش سروری ذخیره شد');
+    } catch (error) {
+      showApiError(error);
+      await cacheSettingsQuery.refetch();
+    } finally {
+      setCacheSaving(false);
+    }
   };
 
   const loadDetail = async (id: string) => {
@@ -343,6 +380,43 @@ export default function BasemapAdminPage() {
           </Tooltip>
         </div>
       </div>
+
+      <Card
+        className="page-card"
+        title="تنظیمات کش سروری"
+        style={{ marginBottom: 12 }}
+        extra={<Button type="primary" loading={cacheSaving} disabled={!cacheSettingsQuery.data} onClick={() => { void saveCacheSettings(); }}>ذخیره تنظیمات کش</Button>}
+      >
+        {cacheSettingsQuery.isError ? (
+          <Alert type="error" showIcon title="دریافت تنظیمات کش ناموفق بود" description={apiErrorMessage(cacheSettingsQuery.error)}
+            action={<Button size="small" onClick={() => { void cacheSettingsQuery.refetch(); }}>تلاش دوباره</Button>} />
+        ) : null}
+        {cacheSettingsQuery.isLoading ? (
+          <div className="center-pad"><Spin size="small" /> در حال دریافت تنظیمات کش…</div>
+        ) : (
+          <Form form={cacheForm} layout="vertical" autoComplete="off" requiredMark>
+            <div className="two-col">
+              <Form.Item name="ttlSeconds" label="مدت نگهداری تایل در کش (ثانیه)"
+                rules={[
+                  { required: true, type: 'number', message: 'مدت نگهداری را وارد کنید' },
+                  { type: 'number', min: 0, max: 86400, message: 'مقدار باید بین ۰ تا ۸۶۴۰۰ ثانیه باشد' },
+                ]}>
+                <InputNumber min={0} max={86400} precision={0} style={{ width: '100%' }} aria-label="مدت نگهداری تایل در کش (ثانیه)" />
+              </Form.Item>
+              <Form.Item name="maxSizeMb" label="حداکثر حجم کش (مگابایت)"
+                rules={[
+                  { required: true, type: 'number', message: 'حداکثر حجم کش را وارد کنید' },
+                  { type: 'number', min: 0, max: 1048576, message: 'مقدار باید بین ۰ تا ۱۰۴۸۵۷۶ مگابایت باشد' },
+                ]}>
+                <InputNumber min={0} max={1048576} precision={2} style={{ width: '100%' }} aria-label="حداکثر حجم کش (مگابایت)" />
+              </Form.Item>
+            </div>
+            <div className="soft-text">
+              مقدار صفر کش مشترک سروری را غیرفعال می‌کند. تغییرات برای درخواست‌های بعدی اعمال می‌شود و فقط وقتی کش فعال است به کار می‌رود که گزینه «اجازه cache مشترک سروری» در همان نقشه و سیاست دسترسی آن نیز مجاز باشد.
+            </div>
+          </Form>
+        )}
+      </Card>
 
       {connectionsQuery.isError ? (
         <Alert type="error" showIcon title="دریافت اتصال‌ها و سیاست‌های مجاز ناموفق بود" description={apiErrorMessage(connectionsQuery.error)} style={{ marginBottom: 12 }}

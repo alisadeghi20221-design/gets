@@ -8,7 +8,7 @@ using WebGis.Host.Gateway;
 
 namespace WebGis.Host.Modules;
 
-public sealed record ProfileCreateRequest(string Name, string? Description);
+public sealed record ProfileCreateRequest(string Name, string? Description, JsonElement? Content = null, bool IsDefault = false);
 public sealed record ProfileUpdateRequest(string Name, string? Description, bool IsDefault = false);
 public sealed record ProfileContentRequest(JsonElement Content);
 public sealed record ProfileCopyRequest(string? Name, bool? MakeDefault = null);
@@ -68,18 +68,48 @@ public static class ProfilesModule
         return trimmed;
     }
 
+    /// <summary>Validates profile content shared by create and update. Personal maps store basemap + symbology overrides here.</summary>
+    private static void ValidateContent(JsonElement content)
+    {
+        if (content.ValueKind != JsonValueKind.Object) throw DomainException.BadRequest("محتوای پروفایل باید یک شیء JSON باشد");
+        if (content.TryGetProperty("basemapId", out var basemapIdValue))
+        {
+            if (basemapIdValue.ValueKind == JsonValueKind.String)
+            {
+                if (!Guid.TryParse(basemapIdValue.GetString(), out _))
+                    throw DomainException.BadRequest("شناسه نقشه پایه در پروفایل باید UUID معتبر یا null باشد");
+            }
+            else if (basemapIdValue.ValueKind != JsonValueKind.Null)
+            {
+                throw DomainException.BadRequest("شناسه نقشه پایه در پروفایل باید UUID معتبر یا null باشد");
+            }
+        }
+        if (content.TryGetProperty("style", out var styleValue) && styleValue.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+            throw DomainException.BadRequest("سیمبولوژی پروفایل باید یک شیء JSON باشد");
+        if (content.GetRawText().Length > 2 * 1024 * 1024) throw DomainException.BadRequest("حجم محتوای پروفایل بیش از حد مجاز است");
+    }
+
     private static async Task<IResult> Create(ProfileCreateRequest request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
     {
         await authz.RequireAsync("WebGIS.Map.Profiles", ct);
         var userId = ctx.User.UserId();
         var name = ValidateName(request.Name);
+        if (request.Content is { } content) ValidateContent(content);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (request.IsDefault)
+        {
+            var others = await db.Profiles.Where(x => x.OwnerId == userId && !x.IsSystem && x.IsDefault).ToListAsync(ct);
+            foreach (var other in others) other.IsDefault = false;
+            await db.SaveChangesAsync(ct);
+        }
         var p = new MapProfile
         {
-            OwnerId = userId, Name = name, Description = (request.Description ?? "").Trim(), IsSystem = false, IsDefault = false,
-            ContentJson = "{}", CreatedByUserId = userId, UpdatedByUserId = userId
+            OwnerId = userId, Name = name, Description = (request.Description ?? "").Trim(), IsSystem = false, IsDefault = request.IsDefault,
+            ContentJson = request.Content is { } c ? c.GetRawText() : "{}", CreatedByUserId = userId, UpdatedByUserId = userId
         };
         db.Profiles.Add(p);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Created($"/api/v1/profiles/{p.Id}", Dto(p, userId));
     }
 
@@ -122,21 +152,8 @@ public static class ProfilesModule
             if (!p.IsSystem) throw DomainException.Forbidden("ویرایش محتوای پروفایل دیگران مجاز نیست");
             await authz.RequireAsync("WebGIS.Administration.SystemProfile", ct);
         }
-        if (request.Content.ValueKind != JsonValueKind.Object) throw DomainException.BadRequest("محتوای پروفایل باید یک شیء JSON باشد");
-        if (request.Content.TryGetProperty("basemapId", out var basemapIdValue))
-        {
-            if (basemapIdValue.ValueKind == JsonValueKind.String)
-            {
-                if (!Guid.TryParse(basemapIdValue.GetString(), out _))
-                    throw DomainException.BadRequest("شناسه نقشه پایه در پروفایل باید UUID معتبر یا null باشد");
-            }
-            else if (basemapIdValue.ValueKind != JsonValueKind.Null)
-            {
-                throw DomainException.BadRequest("شناسه نقشه پایه در پروفایل باید UUID معتبر یا null باشد");
-            }
-        }
+        ValidateContent(request.Content);
         var json = request.Content.GetRawText();
-        if (json.Length > 512 * 1024) throw DomainException.BadRequest("حجم محتوای پروفایل بیش از حد مجاز است");
         p.ContentJson = json;
         p.Version++;
         p.UpdatedAtUtc = DateTime.UtcNow;

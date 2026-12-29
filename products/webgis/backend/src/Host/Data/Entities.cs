@@ -368,3 +368,14 @@ public sealed class BasemapAudit
     public string? Detail { get; set; }
     public string CorrelationId { get; set; } = "";
 }
+
+[Table("basemap_setting", Schema = "basemap")]
+public sealed class BasemapSetting
+{
+    public int Id { get; set; } = 1;
+    public int TtlSeconds { get; set; } = 300;
+    public long MaxBytes { get; set; } = 64L * 1024 * 1024;
+    public long RowVersion { get; set; } = 1;
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+    public Guid UpdatedBy { get; set; }
+}

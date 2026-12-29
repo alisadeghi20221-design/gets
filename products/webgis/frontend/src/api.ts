@@ -118,6 +118,25 @@ export async function api<T = any>(path: string, options: RequestOptions = {}): 
   return (await apiWithMeta<T>(path, options)).data;
 }
 
+/** Multipart upload with the same CSRF/session handling as JSON requests. */
+export async function uploadApi<T = any>(path: string, formData: FormData): Promise<T> {
+  const send = async (forceCsrf: boolean): Promise<Response> => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const token = (await ensureCsrf(forceCsrf)) ?? getCookie(CSRF_COOKIE);
+    if (token) headers[CSRF_HEADER] = token;
+    return fetch(path, { method: 'POST', credentials: 'include', headers, body: formData });
+  };
+  let response = await send(false);
+  if (response.status === 403) response = await send(true);
+  if (response.status === 401) redirectToLogin();
+  if (!response.ok) {
+    let payload: any = null;
+    try { payload = await response.json(); } catch { /* non-json error body */ }
+    throw new ApiError(response.status, payload?.code ?? 'upload_failed', payload?.detail ?? payload?.title ?? 'بارگذاری فایل ناموفق بود', normalizeErrors(payload?.errors));
+  }
+  return (await response.json()) as T;
+}
+
 export function buildQuery(params: Record<string, unknown>): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {

@@ -38,9 +38,11 @@ export interface Me {
 }
 
 export type GeometryKind = 'Point' | 'LineString' | 'Polygon';
+/** Geometry types the client may queue locally (merged polygons become MultiPolygon). */
+export type ClientGeometryKind = GeometryKind | 'MultiPolygon';
 
 export interface GeoGeometry {
-  type: GeometryKind;
+  type: ClientGeometryKind;
   coordinates: any;
 }
 
@@ -259,6 +261,15 @@ export interface BasemapConnectionsResponse {
   policies: BasemapPolicySummary[];
 }
 
+export interface BasemapCacheSettings {
+  ttlSeconds: number;
+  maxBytes: number;
+  rowVersion: number;
+  etag: string;
+  updatedAtUtc?: string | null;
+  updatedBy?: string | null;
+}
+
 export interface BasemapTestResult {
   passed: boolean;
   code: string;
@@ -365,7 +376,8 @@ export interface ReconcileResult {
 /**
  * Map profile content. The WebGIS backend seeds system profiles as
  * `{version, extent, basemapId, layerIds, visibility}`, while user-saved views also carry
- * `center/zoom/rotation`. Both shapes are read; saved content contains both representations.
+ * `center/zoom/rotation`. `style` holds the user's per-layer symbology overrides keyed by layer id.
+ * Both shapes are read; saved content contains both representations.
  */
 export interface MapProfileContent {
   version?: number;
@@ -373,11 +385,20 @@ export interface MapProfileContent {
   zoom?: number;
   rotation?: number;
   extent?: number[];
+  /** Client basemap key (public preset or org:<id>); basemapId stays for older profiles. */
+  basemapKey?: string | null;
   basemapCode?: string;
   basemapId?: string | null;
   hiddenLayerCodes?: string[];
   layerIds?: string[];
   visibility?: Record<string, boolean>;
+  style?: Record<string, LayerStyle>;
+  opacity?: Record<string, number>;
+  labels?: Record<string, import('./map/clientTypes').LabelConfig>;
+  tooltipFields?: Record<string, string[]>;
+  thematic?: import('./map/clientTypes').ThematicConfig | null;
+  external?: import('./map/clientTypes').ExternalLayerPref[];
+  monitoring?: Partial<import('./map/clientTypes').MonitoringDisplay>;
 }
 
 export interface MapProfile {

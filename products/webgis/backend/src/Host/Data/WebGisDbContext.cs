@@ -31,6 +31,7 @@ public sealed class WebGisDbContext(DbContextOptions<WebGisDbContext> options) :
     public DbSet<BasemapRevision> BasemapRevisions => Set<BasemapRevision>();
     public DbSet<BasemapDraft> BasemapDrafts => Set<BasemapDraft>();
     public DbSet<BasemapAudit> BasemapAudits => Set<BasemapAudit>();
+    public DbSet<BasemapSetting> BasemapSettings => Set<BasemapSetting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -291,6 +292,13 @@ public sealed class WebGisDbContext(DbContextOptions<WebGisDbContext> options) :
             e.Property(x => x.CorrelationId).HasMaxLength(120).IsRequired();
             e.HasIndex(x => new { x.SourceId, x.OccurredAtUtc });
             e.HasIndex(x => x.CorrelationId);
+        });
+        b.Entity<BasemapSetting>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.RowVersion).IsConcurrencyToken();
+            e.ToTable(t => t.HasCheckConstraint("ck_basemap_setting_singleton", "id = 1"));
         });
 
         foreach (var entityType in b.Model.GetEntityTypes())
