@@ -53,4 +53,11 @@ BEGIN
             UPDATE applications.subsystems SET root_activity_id = root_id WHERE id = sub_id AND root_activity_id IS NULL;
         END IF;
     END IF;
+    -- Repair titles if the script was previously piped through a non-UTF-8 Windows shell.
+    UPDATE applications.activities
+       SET title = 'سامانه عملیات مکانی شبکه انتقال برق (WebGIS)', updated_at_utc = now()
+     WHERE subsystem_id = sub_id AND parent_id IS NULL AND code = 'WEBGIS';
+    UPDATE applications.subsystems
+       SET title = 'سامانه عملیات مکانی شبکه انتقال برق (WebGIS)', updated_at_utc = now()
+     WHERE id = sub_id;
 END $$;
