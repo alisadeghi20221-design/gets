@@ -180,7 +180,18 @@ public sealed class WebGisAuthz(IHttpContextAccessor accessor, BffTokenStore tok
         var ctx = accessor.HttpContext ?? throw DomainException.Unauthorized();
         var sid = ctx.User.SessionId();
         if (!tokens.TryGet(sid, out var set)) throw DomainException.Unauthorized("پایان نشست کاربری", "session_revoked");
-        try { return await uams.CheckBatchAsync(set.AccessToken, codes, ct); }
+        try
+        {
+            var list = codes.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            // UAMS caps check-batch requests at 200 activity codes.
+            foreach (var chunk in list.Chunk(150))
+            {
+                var part = await uams.CheckBatchAsync(set.AccessToken, chunk, ct);
+                foreach (var pair in part) result[pair.Key] = pair.Value;
+            }
+            return result;
+        }
         catch (DomainException) { throw; }
     }
 

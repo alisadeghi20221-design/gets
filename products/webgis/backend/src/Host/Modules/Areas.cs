@@ -30,7 +30,8 @@ public static partial class AreasModule
     public static async Task<HashSet<Guid>> AccessibleAreaIdsAsync(WebGisDbContext db, WebGisAuthz authz, CancellationToken ct = default)
     {
         var areas = await LoadActiveAreasAsync(db, ct);
-        return await authz.AccessibleAreaIdsAsync(areas, ct);
+        var layers = await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ToListAsync(ct);
+        return await WebGisFeatureAccess.AccessibleAreaIdsAsync(authz, areas, layers, ct);
     }
 
     private static object Dto(CatalogArea area) => new

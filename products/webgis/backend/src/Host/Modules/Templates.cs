@@ -95,7 +95,6 @@ public static class TemplatesModule
     private static async Task<IResult> CreateFromBranch(TemplateFromBranchRequest request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
     {
         await authz.RequireAsync("WebGIS.Templates.Execute", ct);
-        await authz.RequireAsync("WebGIS.Equipment.Create", ct);
         await authz.RequireAsync("WebGIS.Versioning.EditPrivate", ct);
         var userId = ctx.User.UserId();
         var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.Id == request.BranchId && b.OwnerId == userId && b.State == "Open", ct)
@@ -112,6 +111,10 @@ public static class TemplatesModule
         if (childIds.Count == 0) throw DomainException.BadRequest("حداقل یک تجهیز فرزند برای ساخت قالب انتخاب کنید");
         if (childIds.Count > 100) throw DomainException.BadRequest("حداکثر ۱۰۰ تجهیز فرزند در هر قالب مجاز است");
 
+        var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(a => a.Id, ct);
+        var layerByType = (await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ToListAsync(ct)).GroupBy(l => l.TypeId).ToDictionary(g => g.Key, g => g.First());
+        await WebGisFeatureAccess.RequireAsync(authz, parent.AreaId is Guid parentAreaId ? areas.GetValueOrDefault(parentAreaId) : null, layerByType.GetValueOrDefault(parent.TypeId), "Create", ct);
+
         var (anchorLon, anchorLat) = AnchorOf(parent.Geom);
         var lonScale = Math.Max(1e-6, 111320.0 * Math.Cos(anchorLat * Math.PI / 180));
         var components = new JsonArray();
@@ -120,6 +123,7 @@ public static class TemplatesModule
             if (!effective.TryGetValue(childId, out var child) || child.Deleted || child.Geom is null)
                 throw DomainException.BadRequest("یکی از تجهیزات فرزند انتخاب‌شده در این نسخه خصوصی یافت نشد");
             if (!types.TryGetValue(child.TypeId, out var childType)) throw DomainException.NotFound("نوع تجهیز فرزند یافت نشد");
+            await WebGisFeatureAccess.RequireAsync(authz, child.AreaId is Guid childAreaId ? areas.GetValueOrDefault(childAreaId) : null, layerByType.GetValueOrDefault(child.TypeId), "Create", ct);
             JsonNode attrs;
             try { attrs = JsonNode.Parse(child.AttrsJson ?? "{}")?.DeepClone() ?? new JsonObject(); }
             catch { attrs = new JsonObject(); }

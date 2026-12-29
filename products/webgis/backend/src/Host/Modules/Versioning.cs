@@ -63,7 +63,6 @@ public static class VersioningModule
     // ------------------------------------------------------------------ read
     private static async Task<IResult> GetFeatures(HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, Guid? branchId, Guid? layerId, string? bbox, CancellationToken ct)
     {
-        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
         var reference = await db.ReferenceRevisions.AsNoTracking().FirstAsync(ct);
         Branch? branch = null;
         Dictionary<Guid, FeatureSnapshot> features;
@@ -76,8 +75,20 @@ public static class VersioningModule
             branch = await LoadOwnedBranchAsync(db, branchId.Value, ctx.User.UserId(), ct);
             features = await LoadEffectiveAsync(db, branch, ct);
         }
-        var accessibleAreas = await AreasModule.AccessibleAreaIdsAsync(db, authz, ct);
-        features = features.Where(kv => kv.Value.AreaId is Guid areaId && accessibleAreas.Contains(areaId)).ToDictionary();
+        var activeAreas = await AreasModule.LoadActiveAreasAsync(db, ct);
+        var allLayers = await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ToListAsync(ct);
+        var areaById = activeAreas.ToDictionary(a => a.Id);
+        var layerByType = allLayers.GroupBy(l => l.TypeId).ToDictionary(g => g.Key, g => g.First());
+        var viewDecisions = await WebGisFeatureAccess.DecideGranularAsync(authz, activeAreas, allLayers, ["View"], ct);
+        var coarse = await authz.DecideAsync(["WebGIS.Map.View", "WebGIS.Equipment.View"], ct);
+        if (!coarse.GetValueOrDefault("WebGIS.Map.View") && !coarse.GetValueOrDefault("WebGIS.Equipment.View") && !viewDecisions.Values.Any(v => v))
+            throw DomainException.Forbidden("مجوز مشاهده نقشه یا تجهیزات به شما داده نشده است", "feature_view_forbidden");
+        features = features.Where(kv =>
+        {
+            if (kv.Value.AreaId is not Guid areaId || !areaById.TryGetValue(areaId, out var area)) return false;
+            if (!layerByType.TryGetValue(kv.Value.TypeId, out var layer)) return false;
+            return viewDecisions.GetValueOrDefault(WebGisFeatureAccess.Code(area, layer, "View"));
+        }).ToDictionary();
         var catalog = await BuildMetaAsync(db, ct);
         if (layerId is not null)
         {
@@ -104,7 +115,6 @@ public static class VersioningModule
 
     private static async Task<IResult> GetFeature(Guid id, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, Guid? branchId, CancellationToken ct)
     {
-        await authz.RequireAnyAsync(ct, "WebGIS.Map.View", "WebGIS.Equipment.View");
         FeatureSnapshot? state;
         if (branchId is null)
             state = (await LoadDefaultAsync(db, ct)).GetValueOrDefault(id);
@@ -113,16 +123,18 @@ public static class VersioningModule
             var branch = await LoadOwnedBranchAsync(db, branchId.Value, ctx.User.UserId(), ct);
             state = (await LoadEffectiveAsync(db, branch, ct)).GetValueOrDefault(id);
         }
-        var accessibleAreas = await AreasModule.AccessibleAreaIdsAsync(db, authz, ct);
-        if (state is null || state.Deleted || state.AreaId is not Guid areaId || !accessibleAreas.Contains(areaId)) throw DomainException.NotFound("عارضه یافت نشد");
+        if (state is null || state.Deleted || state.AreaId is not Guid areaId) throw DomainException.NotFound("عارضه یافت نشد");
         var catalog = await BuildMetaAsync(db, ct);
+        var area = await db.Areas.AsNoTracking().FirstOrDefaultAsync(a => a.Id == areaId && a.IsActive, ct);
+        var layer = catalog.FirstLayerByType.GetValueOrDefault(state.TypeId);
+        if (area is null || layer is null || !await WebGisFeatureAccess.IsAllowedAsync(authz, area, layer, "View", ct))
+            throw DomainException.NotFound("عارضه یافت نشد");
         return Results.Ok(FeatureDto(state, catalog));
     }
 
     // ------------------------------------------------------------------ edits
     private static async Task<IResult> CreateFeature(FeatureWriteRequest request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
     {
-        await authz.RequireAsync("WebGIS.Equipment.Create", ct);
         await authz.RequireAsync("WebGIS.Versioning.EditPrivate", ct);
         if (request.TemplateId is not null) await authz.RequireAsync("WebGIS.Templates.Execute", ct);
         if (request.BranchId is null) throw DomainException.BadRequest("برای ایجاد عارضه باید یک نسخه خصوصی فعال انتخاب شود");
@@ -131,13 +143,14 @@ public static class VersioningModule
         var branch = await LoadOwnedBranchAsync(db, request.BranchId.Value, ctx.User.UserId(), ct, track: true);
         EnsureOpen(branch);
         var type = await db.EntityTypes.FirstOrDefaultAsync(t => t.Id == request.TypeId.Value, ct) ?? throw DomainException.NotFound("نوع موجودیت یافت نشد");
+        var layer = await db.Layers.AsNoTracking().Where(l => l.TypeId == type.Id).OrderBy(l => l.SortOrder).FirstOrDefaultAsync(ct) ?? throw DomainException.Domain("لایه‌ای برای این نوع موجودیت تعریف نشده است", "layer_missing");
         var schemaId = type.CurrentSchemaId ?? throw DomainException.Domain("طرح‌واره نوع موجودیت تعریف نشده است");
         var template = request.TemplateId is not null ? await LoadActiveTemplateAsync(db, request.TemplateId.Value, ct) : null;
         var attrsInput = template is not null ? MergeTemplateDefaults(template, type.Id, request.Attrs) : request.Attrs;
         var attrs = await ValidateAttrsAsync(db, schemaId, attrsInput, ct);
         var geom = ParseGeometry(request.Geometry, type.GeometryKind);
         var code = ValidateBusinessCode(request.BusinessCode);
-        var areaId = await ResolveCreateAreaIdAsync(db, authz, request.AreaId, ct);
+        var areaId = await ResolveCreateAreaIdAsync(db, authz, request.AreaId, layer, ct);
         var effective = await LoadEffectiveAsync(db, branch, ct, track: true);
         var occupied = effective.Values.Where(f => !f.Deleted).ToList();
         EnsureUniqueBusinessCode(occupied, type.Id, code, null);
@@ -149,7 +162,7 @@ public static class VersioningModule
         }, ct);
         var state = new FeatureSnapshot { Id = id, TypeId = type.Id, SchemaId = schemaId, AreaId = areaId, BusinessCode = code, State = "Active", Geom = geom, AttrsJson = attrs, IsLocal = true, Revision = 0 };
         occupied.Add(state);
-        if (template is not null) await AppendCompositeChildrenAsync(db, branch, ctx.User.UserId(), template, code, geom, areaId, occupied, ct);
+        if (template is not null) await AppendCompositeChildrenAsync(db, authz, branch, ctx.User.UserId(), template, code, geom, areaId, occupied, ct);
         // Compute base hash for traceability: there is no base for inserts.
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -158,7 +171,6 @@ public static class VersioningModule
 
     private static async Task<IResult> CreateFeaturesBatch(BatchCreateFeaturesRequest request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
     {
-        await authz.RequireAsync("WebGIS.Equipment.Create", ct);
         await authz.RequireAsync("WebGIS.Versioning.EditPrivate", ct);
         if (request.TemplateId is not null) await authz.RequireAsync("WebGIS.Templates.Execute", ct);
         if (request.BranchId is null) throw DomainException.BadRequest("برای درج گروهی باید یک نسخه خصوصی فعال انتخاب شود");
@@ -171,9 +183,10 @@ public static class VersioningModule
         var branch = await LoadOwnedBranchAsync(db, request.BranchId.Value, userId, ct, track: true);
         EnsureOpen(branch);
         var type = await db.EntityTypes.FirstOrDefaultAsync(t => t.Id == request.TypeId.Value, ct) ?? throw DomainException.NotFound("نوع موجودیت یافت نشد");
+        var layer = await db.Layers.AsNoTracking().Where(l => l.TypeId == type.Id).OrderBy(l => l.SortOrder).FirstOrDefaultAsync(ct) ?? throw DomainException.Domain("لایه‌ای برای این نوع موجودیت تعریف نشده است", "layer_missing");
         var schemaId = type.CurrentSchemaId ?? throw DomainException.Domain("طرح‌واره نوع موجودیت تعریف نشده است");
         var template = request.TemplateId is not null ? await LoadActiveTemplateAsync(db, request.TemplateId.Value, ct) : null;
-        var areaId = await ResolveCreateAreaIdAsync(db, authz, request.AreaId, ct);
+        var areaId = await ResolveCreateAreaIdAsync(db, authz, request.AreaId, layer, ct);
         var effective = await LoadEffectiveAsync(db, branch, ct, track: true);
         var occupied = effective.Values.Where(f => !f.Deleted).ToList();
         var now = DateTime.UtcNow;
@@ -210,7 +223,7 @@ public static class VersioningModule
             };
             created.Add(snapshot);
             occupied.Add(snapshot);
-            if (template is not null) await AppendCompositeChildrenAsync(db, branch, userId, template, code, geom, areaId, occupied, ct);
+            if (template is not null) await AppendCompositeChildrenAsync(db, authz, branch, userId, template, code, geom, areaId, occupied, ct);
         }
         branch.Head += created.Count;
         branch.UpdatedAtUtc = now;
@@ -271,7 +284,7 @@ public static class VersioningModule
     }
 
     private static async Task AppendCompositeChildrenAsync(
-        WebGisDbContext db, Branch branch, Guid userId, FeatureTemplate template, string parentCode, Geometry parentGeom,
+        WebGisDbContext db, WebGisAuthz authz, Branch branch, Guid userId, FeatureTemplate template, string parentCode, Geometry parentGeom,
         Guid areaId, List<FeatureSnapshot> occupied, CancellationToken ct)
     {
         var components = ParseCompositeComponents(template);
@@ -286,6 +299,10 @@ public static class VersioningModule
             index++;
             if (!types.TryGetValue(component.TypeId, out var childType))
                 throw DomainException.Domain("نوع یکی از تجهیزات قالب یافت نشد", "template_child_type_missing");
+            var childLayer = await db.Layers.AsNoTracking().Where(l => l.TypeId == childType.Id).OrderBy(l => l.SortOrder).FirstOrDefaultAsync(ct)
+                ?? throw DomainException.Domain("لایه‌ای برای تجهیز قالب تعریف نشده است", "layer_missing");
+            var childArea = await db.Areas.AsNoTracking().FirstOrDefaultAsync(a => a.Id == areaId, ct);
+            await WebGisFeatureAccess.RequireAsync(authz, childArea, childLayer, "Create", ct);
             var schemaId = childType.CurrentSchemaId ?? throw DomainException.Domain("طرح‌واره تجهیز قالب تعریف نشده است", "template_child_schema_missing");
             var relativeNode = JsonNode.Parse(GeoWriter.Write(component.RelativeGeometry))
                 ?? throw DomainException.Domain("هندسه تجهیز قالب نامعتبر است", "invalid_template");
@@ -361,14 +378,14 @@ public static class VersioningModule
 
     private static async Task<IResult> UpdateFeature(Guid id, FeatureUpdateRequest request, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, CancellationToken ct)
     {
-        await authz.RequireAsync("WebGIS.Equipment.Update", ct);
         await authz.RequireAsync("WebGIS.Versioning.EditPrivate", ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var branch = await LoadOwnedBranchAsync(db, request.BranchId, ctx.User.UserId(), ct, track: true);
         EnsureOpen(branch);
         var effective = await LoadEffectiveAsync(db, branch, ct, track: true);
         if (!effective.TryGetValue(id, out var current) || current.Deleted) throw DomainException.NotFound("عارضه در این نسخه یافت نشد");
-        var areaId = await ResolveUpdateAreaIdAsync(db, authz, current.AreaId, request.AreaId, ct);
+        var layer = await db.Layers.AsNoTracking().Where(l => l.TypeId == current.TypeId).OrderBy(l => l.SortOrder).FirstOrDefaultAsync(ct) ?? throw DomainException.Domain("لایه‌ای برای این نوع موجودیت تعریف نشده است", "layer_missing");
+        var areaId = await ResolveUpdateAreaIdAsync(db, authz, current.AreaId, request.AreaId, layer, "Update", ct);
         var type = await db.EntityTypes.FirstOrDefaultAsync(t => t.Id == current.TypeId, ct) ?? throw DomainException.NotFound("نوع موجودیت یافت نشد");
         var schemaId = type.CurrentSchemaId ?? throw DomainException.Domain("طرح‌واره نوع موجودیت تعریف نشده است");
         var attrs = await ValidateAttrsAsync(db, schemaId, request.Attrs, ct);
@@ -388,7 +405,6 @@ public static class VersioningModule
 
     private static async Task<IResult> DeleteFeature(Guid id, HttpContext ctx, WebGisAuthz authz, WebGisDbContext db, Guid? branchId, CancellationToken ct)
     {
-        await authz.RequireAsync("WebGIS.Equipment.Delete", ct);
         await authz.RequireAsync("WebGIS.Versioning.EditPrivate", ct);
         if (branchId is null) throw DomainException.BadRequest("حذف عارضه فقط در نسخه خصوصی مجاز است");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -396,7 +412,8 @@ public static class VersioningModule
         EnsureOpen(branch);
         var effective = await LoadEffectiveAsync(db, branch, ct, track: true);
         if (!effective.TryGetValue(id, out var current) || current.Deleted) throw DomainException.NotFound("عارضه در این نسخه یافت نشد");
-        var areaId = await ResolveUpdateAreaIdAsync(db, authz, current.AreaId, null, ct);
+        var layer = await db.Layers.AsNoTracking().Where(l => l.TypeId == current.TypeId).OrderBy(l => l.SortOrder).FirstOrDefaultAsync(ct) ?? throw DomainException.Domain("لایه‌ای برای این نوع موجودیت تعریف نشده است", "layer_missing");
+        var areaId = await ResolveUpdateAreaIdAsync(db, authz, current.AreaId, null, layer, "Delete", ct);
         await AppendDeltaAsync(db, branch, ctx.User.UserId(), null, new Delta
         {
             BranchId = branch.Id, ObjectId = id, Operation = "Delete", TypeId = current.TypeId, SchemaId = current.SchemaId, AreaId = areaId,
@@ -791,47 +808,64 @@ public static class VersioningModule
         return branch;
     }
 
-    private static async Task<Guid> ResolveCreateAreaIdAsync(WebGisDbContext db, WebGisAuthz authz, Guid? requestedAreaId, CancellationToken ct)
+    private static async Task<Guid> ResolveCreateAreaIdAsync(WebGisDbContext db, WebGisAuthz authz, Guid? requestedAreaId, CatalogLayer layer, CancellationToken ct)
     {
         var areas = await AreasModule.LoadActiveAreasAsync(db, ct);
-        var accessible = await authz.AccessibleAreaIdsAsync(areas, ct);
-        if (accessible.Count == 0) throw DomainException.Forbidden("هیچ اموری به حساب شما تخصیص نیافته است؛ برای تخصیص امور با مدیر سامانه تماس بگیرید", "no_area_access");
+        if (areas.Count == 0) throw DomainException.Forbidden("هیچ اموری به حساب شما تخصیص نیافته است", "no_area_access");
         if (requestedAreaId is Guid requested)
         {
-            if (!accessible.Contains(requested)) throw DomainException.Forbidden("به امور انتخاب‌شده دسترسی ندارید", "area_forbidden");
+            var requestedArea = areas.FirstOrDefault(a => a.Id == requested)
+                ?? throw DomainException.Forbidden("به امور انتخاب‌شده دسترسی ندارید", "area_forbidden");
+            await WebGisFeatureAccess.RequireAsync(authz, requestedArea, layer, "Create", ct);
             return requested;
         }
-        return areas.First(a => accessible.Contains(a.Id)).Id;
+        var decisions = await WebGisFeatureAccess.DecideGranularAsync(authz, areas, [layer], ["Create"], ct);
+        var allowedArea = areas.FirstOrDefault(a => decisions.GetValueOrDefault(WebGisFeatureAccess.Code(a, layer, "Create")));
+        if (allowedArea is null) throw DomainException.Forbidden("مجوز درج در هیچ امور و لایه‌ای برای شما ثبت نشده است", "no_area_access");
+        return allowedArea.Id;
     }
 
-    private static async Task<Guid> ResolveUpdateAreaIdAsync(WebGisDbContext db, WebGisAuthz authz, Guid? currentAreaId, Guid? requestedAreaId, CancellationToken ct)
+    private static async Task<Guid> ResolveUpdateAreaIdAsync(WebGisDbContext db, WebGisAuthz authz, Guid? currentAreaId, Guid? requestedAreaId, CatalogLayer layer, string action, CancellationToken ct)
     {
         var areas = await AreasModule.LoadActiveAreasAsync(db, ct);
-        var accessible = await authz.AccessibleAreaIdsAsync(areas, ct);
-        if (currentAreaId is not Guid current || !accessible.Contains(current))
-            throw DomainException.NotFound("عارضه در این نسخه یافت نشد");
-        if (requestedAreaId is Guid requested)
+        var current = areas.FirstOrDefault(a => a.Id == currentAreaId)
+            ?? throw DomainException.NotFound("عارضه در این نسخه یافت نشد");
+        await WebGisFeatureAccess.RequireAsync(authz, current, layer, action, ct);
+        if (requestedAreaId is Guid requested && requested != current.Id)
         {
-            if (!accessible.Contains(requested)) throw DomainException.Forbidden("به امور انتخاب‌شده دسترسی ندارید", "area_forbidden");
-            return requested;
+            var target = areas.FirstOrDefault(a => a.Id == requested)
+                ?? throw DomainException.Forbidden("به امور انتخاب‌شده دسترسی ندارید", "area_forbidden");
+            await WebGisFeatureAccess.RequireAsync(authz, target, layer, action == "Delete" ? "Delete" : "Update", ct);
+            return target.Id;
         }
-        return current;
+        return current.Id;
     }
 
-    /// <summary>Reject branch workflow operations if any local delta targets equipment whose امور is no longer accessible.</summary>
+    /// <summary>Reject branch workflow operations if a queued change targets an area/layer/action without permission.</summary>
     private static async Task EnsureBranchAreasAccessibleAsync(WebGisDbContext db, WebGisAuthz authz, Branch branch, CancellationToken ct)
     {
         var deltas = await db.Deltas.AsNoTracking().Where(d => d.BranchId == branch.Id).ToListAsync(ct);
         if (deltas.Count == 0) return;
-        var ids = deltas.Select(d => d.ObjectId).Distinct().ToList();
-        var effective = await LoadEffectiveAsync(db, branch, ct, onlyIds: ids);
-        var accessible = await AreasModule.AccessibleAreaIdsAsync(db, authz, ct);
-        foreach (var id in ids)
+        var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(a => a.Id, ct);
+        var layers = await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ToListAsync(ct);
+        var layerByType = layers.GroupBy(l => l.TypeId).ToDictionary(g => g.Key, g => g.First());
+        string ActionOf(string op) => op switch { "Insert" => "Create", "Delete" => "Delete", _ => "Update" };
+        var needed = deltas.Where(d => d.AreaId is not null)
+            .Select(d =>
+            {
+                CatalogArea? area = null;
+                CatalogLayer? layer = null;
+                if (d.AreaId is Guid aid) areas.TryGetValue(aid, out area);
+                if (d.TypeId is Guid tid) layerByType.TryGetValue(tid, out layer);
+                return new { Area = area, Layer = layer, Action = ActionOf(d.Operation) };
+            })
+            .ToList();
+        var codes = needed.Where(x => x.Area is not null && x.Layer is not null).Select(x => WebGisFeatureAccess.Code(x.Area!, x.Layer!, x.Action)).Distinct().ToList();
+        var decisions = codes.Count == 0 ? new Dictionary<string, bool>() : await authz.DecideAsync(codes, ct);
+        foreach (var item in needed)
         {
-            effective.TryGetValue(id, out var state);
-            var areaId = state?.AreaId ?? deltas.LastOrDefault(d => d.ObjectId == id)?.AreaId;
-            if (areaId is not Guid area || !accessible.Contains(area))
-                throw DomainException.Forbidden("این نسخه خصوصی شامل تغییراتی در امور بدون دسترسی است؛ امکان ادامه عملیات وجود ندارد", "area_forbidden");
+            if (item.Area is null || item.Layer is null || !decisions.GetValueOrDefault(WebGisFeatureAccess.Code(item.Area, item.Layer, item.Action)))
+                throw DomainException.Forbidden("این نسخه خصوصی شامل تغییراتی در امور یا لایه‌ای است که مجوز آن را ندارید", "layer_area_forbidden");
         }
     }
 

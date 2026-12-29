@@ -212,11 +212,29 @@ public static class GatewayEndpoints
     {
         var decisions = await authz.DecideAsync(WebGisAuthSetup.KnownPermissions.Where(p => p != "WebGIS.Login").Append("Login"), ct);
         var permissions = WebGisAuthSetup.KnownPermissions.ToDictionary(p => p, p => p == "WebGIS.Login" ? decisions.GetValueOrDefault("Login") : decisions.GetValueOrDefault(p));
+        var activeAreas = await db.Areas.AsNoTracking().Where(a => a.IsActive).OrderBy(a => a.SortOrder).ThenBy(a => a.Title).ToListAsync(ct);
+        var layers = await db.Layers.AsNoTracking().OrderBy(l => l.SortOrder).ToListAsync(ct);
+        var featureDecisions = await WebGisFeatureAccess.DecideGranularAsync(authz, activeAreas, layers, WebGisFeatureAccess.Actions, ct);
+        bool Can(CatalogArea area, CatalogLayer layer, string action) => featureDecisions.GetValueOrDefault(WebGisFeatureAccess.Code(area, layer, action));
+        var featureAccess = (from area in activeAreas
+                             from layer in layers
+                             select new
+                             {
+                                 areaId = area.Id, areaCode = area.Code, areaTitle = area.Title,
+                                 layerId = layer.Id, layerCode = layer.Code, layerTitle = layer.Title,
+                                 view = Can(area, layer, "View"), create = Can(area, layer, "Create"),
+                                 update = Can(area, layer, "Update"), delete = Can(area, layer, "Delete")
+                             }).ToList();
+        var anyView = featureAccess.Any(x => x.view);
+        permissions["WebGIS.Equipment.View"] = anyView;
+        permissions["WebGIS.Equipment.Create"] = featureAccess.Any(x => x.create);
+        permissions["WebGIS.Equipment.Update"] = featureAccess.Any(x => x.update);
+        permissions["WebGIS.Equipment.Delete"] = featureAccess.Any(x => x.delete);
         var reference = await db.ReferenceRevisions.AsNoTracking().FirstAsync(ct);
         return Results.Ok(new
         {
             userId = ctx.User.UserId(), username = ctx.User.Username(), displayName = ctx.User.DisplayName(),
-            sid = ctx.User.SessionId(), permissions, referenceRevision = reference.CurrentRevision
+            sid = ctx.User.SessionId(), permissions, featureAccess, referenceRevision = reference.CurrentRevision
         });
     }
 
