@@ -7,7 +7,7 @@ import {
   ColumnWidthOutlined, CompassOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EnvironmentOutlined, FilePdfOutlined,
   FileTextOutlined, FolderOpenOutlined, GlobalOutlined, HomeOutlined, InfoCircleOutlined, LeftOutlined, MinusOutlined, NodeIndexOutlined,
   PlusOutlined, PrinterOutlined, PushpinOutlined, RedoOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined,
-  SendOutlined, TableOutlined, ThunderboltOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined,
+  TableOutlined, ThunderboltOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined,
 } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -195,7 +195,6 @@ export default function MapPage() {
   const [searchDisplay, setSearchDisplay] = useState<'items' | 'clusters'>('items');
   const [searchSummary, setSearchSummary] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [quickQuery, setQuickQuery] = useState('');
   const [styleLayerId, setStyleLayerId] = useState<string | null>(null);
   const [savingLayerStyle, setSavingLayerStyle] = useState(false);
   const [thematicState, setThematicState] = useState<{ enabled: boolean; layerId: string | null; field1: string; field2: string | null }>({ enabled: false, layerId: null, field1: '', field2: null });
@@ -847,17 +846,8 @@ export default function MapPage() {
       if (matches.length > 0) { window.setTimeout(() => fitFeatureIds(matches.map((f) => f.id), 16, 350), 0); message.success(t('map.search.resultCount', { count: matches.length })); } else message.info(t('map.search.noResults'));
     } catch (error) { setSearchError(error instanceof Error ? error.message : t('map.search.error')); setSearchResultIds(null); setSearchSummary(null); }
   };
-  const clearSearch = () => { setSearchResultIds(null); setSearchSummary(null); setSearchError(null); searchSourceRef.current?.clear(); if (bottomTab === 'results') setBottomTab(null); setQuickQuery(''); };
+  const clearSearch = () => { setSearchResultIds(null); setSearchSummary(null); setSearchError(null); searchSourceRef.current?.clear(); if (bottomTab === 'results') setBottomTab(null); };
   const selectSearchRow = (id: string) => { setSelectedFeatureId(id); fitFeatureIds([id], 16, 300); const f = featureMapRef.current.get(id); const c = f ? featureCenter3857(f) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null; setIdentify({ featureId: id, pixel: (p as [number, number]) ?? [360, 160] }); };
-  const runQuickSearch = (raw?: string) => {
-    const value = (raw ?? quickQuery).trim(); const q = value.toLowerCase(); if (!q) return;
-    const matches = features.filter((f) => [f.properties.businessCode, f.properties.state, f.properties.areaTitle, ...Object.values(f.properties?.attrs ?? {})].some((v) => String(v ?? '').toLowerCase().includes(q)));
-    if (matches.length === 0) { message.info(t('map.search.quickNoResult')); return; }
-    setSearchMode('query'); setQueryText(value); setQueryLayerId(null); setSearchResultIds(matches.map((f) => f.id)); setSearchSummary(`${t('map.search.quick')} ${value}`); setSearchError(null); setSearchDisplay('items'); setBottomTab(null);
-    setSelectedFeatureId(matches[0].id); fitFeatureIds(matches.map((f) => f.id), 16, 300); const f = featureMapRef.current.get(matches[0].id); const c = f ? featureCenter3857(f) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null; setIdentify({ featureId: matches[0].id, pixel: (p as [number, number]) ?? [360, 160] });
-  };
-  const quickMatches = useMemo(() => { const q = quickQuery.trim().toLowerCase(); if (q.length < 2) return []; return features.filter((f) => [f.properties.businessCode, f.properties.areaTitle, ...Object.values(f.properties?.attrs ?? {})].some((v) => String(v ?? '').toLowerCase().includes(q))).slice(0, 6); }, [quickQuery, features]);
-
   // Spatial entry editing actions.
   const selectedDrafts = useMemo(() => drafts.filter((d) => selectedDraftIds.includes(d.id)), [drafts, selectedDraftIds]);
   const editSelected = (transform: (draft: DraftFeature) => DraftFeature[]) => { if (selectedDrafts.length === 0) { message.warning(t('map.entry.noSelection')); return; } commitDrafts((current) => current.flatMap((d) => selectedDraftIds.includes(d.id) ? transform(d) : [d])); };
@@ -1209,34 +1199,6 @@ export default function MapPage() {
             ) : null}
 
             {measureMode ? <div className="map-mode-banner"><ColumnWidthOutlined /> {t('map.measure.title')} · {measureMode === 'location' ? t('map.measure.location') : measureMode === 'distance' ? t('map.measure.distance') : t('map.measure.area')} — {t('map.measure.clickHint')}</div> : null}
-
-            <div className="quick-search-wrap">
-              <div className="quick-search">
-                <SearchOutlined />
-                <input
-                  ref={(el) => { void el; }}
-                  dir="auto" value={quickQuery} aria-label={t('map.search.quick')} placeholder={t('map.search.quick')}
-                  onChange={(event) => setQuickQuery(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); runQuickSearch(); } if (event.key === 'Escape') { setQuickQuery(''); } }}
-                />
-                <Button type="primary" size="small" icon={<SendOutlined />} aria-label={t('map.search.quick')} onClick={() => runQuickSearch()}>{t('common.search')}</Button>
-              </div>
-              {quickQuery.trim().length >= 2 && quickMatches.length > 0 ? (
-                <div className="quick-results" role="listbox" aria-label={t('map.search.results')}>
-                  {quickMatches.map((f) => (
-                    <button key={f.id} type="button" role="option" className="quick-result-row" onClick={() => {
-                      setQuickQuery('');
-                      setSearchMode('query'); setSearchResultIds([f.id]); setSearchSummary(`${t('map.search.quick')} ${f.properties.businessCode}`); setBottomTab(null);
-                      setSelectedFeatureId(f.id); setSearchDisplay('items'); fitFeatureIds([f.id], 16, 300);
-                      const fs = featureMapRef.current.get(f.id); const c = fs ? featureCenter3857(fs) : null; const p = c ? mapRef.current?.getPixelFromCoordinate(c) : null;
-                      setIdentify({ featureId: f.id, pixel: (p as [number, number]) ?? [360, 160] });
-                    }}>
-                      <strong dir="ltr">{f.properties.businessCode}</strong><span>{layerById.get(f.properties.layerId)?.title}</span><small>{f.properties.areaTitle}</small>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
 
             {catalogQuery.isLoading || featuresQuery.isLoading ? <div className="map-loading"><Spin /><span>{t('common.loading')}</span></div> : null}
             {catalogQuery.isError && !catalog ? (
