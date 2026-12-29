@@ -370,6 +370,8 @@ p { line-height: 1.85; }
 .map-panel-drawer .ant-drawer-title { font-size: 15px; font-weight: 800; color: #193f39; }
 .map-panel-drawer .ant-drawer-body { padding: 15px 17px 22px; background: #fcfdfd; }
 .layer-pref-card { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 9px 10px 4px; }
+.layer-table-trigger.ant-btn { width: 24px !important; height: 24px !important; min-width: 0; padding: 0 !important; flex: none; border-radius: 7px; color: var(--brand); background: #eaf6f3; display: inline-flex; align-items: center; justify-content: center; }
+.layer-table-trigger.ant-btn:hover { color: #0b5f58 !important; background: #d5ede6 !important; }
 .area-tree-group { border: 1px solid #d8e7e3; border-radius: 15px; background: #f7fbfa; overflow: hidden; }
 .area-tree-head { display: flex; align-items: center; gap: 7px; padding: 8px 10px; background: linear-gradient(90deg, #eaf6f3, #f8fbfa); border-bottom: 1px solid #e0ede9; }
 .area-tree-toggle { border: 0; background: transparent; color: #436a62; cursor: pointer; padding: 2px; line-height: 1; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; border-radius: 6px; flex: none; }

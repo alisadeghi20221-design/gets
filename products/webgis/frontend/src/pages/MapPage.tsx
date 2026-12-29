@@ -1481,18 +1481,17 @@ export default function MapPage() {
                           const visible = isLayerVisibleInArea(layer, area);
                           const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
                           return (
-                            <div
-                              key={area.id + '-' + layer.id}
-                              className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}
-                              title={t('map.attributeTable.hint')}
-                              onDoubleClick={(event) => {
-                                if ((event.target as HTMLElement).closest('button, input, .ant-checkbox, .ant-slider')) return;
-                                openLayerTable(layer.id);
-                              }}
-                            >
+                            <div key={area.id + '-' + layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
                               <div className="layer-pref-head">
                                 <Checkbox checked={visible} onChange={(e) => toggleAreaLayerVisibility(area, layer, e.target.checked)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`} />
                                 <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
+                                <Tooltip title={t('map.attributeTable.title')}>
+                                  <Button
+                                    type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />}
+                                    aria-label={`${t('map.attributeTable.title')} - ${layer.title}`}
+                                    onClick={() => openLayerTable(layer.id)}
+                                  />
+                                </Tooltip>
                                 <span className="layer-pref-title">{layer.title}</span>
                                 <span className="layer-pref-count">{language === 'en' ? count : count.toLocaleString('fa-IR')}</span>
                                 {targetLayerId === layer.id ? <Tag color="cyan">{t('map.layers.target')}</Tag> : <Button size="small" type="text" onClick={() => setTargetLayerId(layer.id)}>{t('map.layers.target')}</Button>}
@@ -1521,8 +1520,15 @@ export default function MapPage() {
               })}
               <div className="panel-section-title">{t('map.layers.externalGroup')}</div>
               {externalLayers.length === 0 ? <div className="panel-note">{t('map.external.noLayers')}</div> : externalLayers.map(({ pref, layer }) => (
-                <div className="layer-pref-head compact" key={layer.id} title={t('map.attributeTable.hint')} onDoubleClick={() => openLayerTable(layer.id)}>
+                <div className="layer-pref-head compact" key={layer.id}>
                   <span className="legend-swatch legend-point" style={{ background: pref.color }} />
+                  <Tooltip title={t('map.attributeTable.title')}>
+                    <Button
+                      type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />}
+                      aria-label={`${t('map.attributeTable.title')} - ${pref.title || layer.title}`}
+                      onClick={() => openLayerTable(layer.id)}
+                    />
+                  </Tooltip>
                   <span className="layer-pref-title">{pref.title || layer.title}</span>
                   <Button size="small" type="text" icon={<AimOutlined />} onClick={() => fitExternalLayerById(layer.id)} />
                 </div>
