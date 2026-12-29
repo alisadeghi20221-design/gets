@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Popover, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ClearOutlined, DeleteOutlined, FilterOutlined, PlusOutlined, TableOutlined } from '@ant-design/icons';
@@ -106,6 +106,10 @@ export default function LayerAttributeTable({ layers, selectedLayerId, onLayerCh
   const [groupBy, setGroupBy] = useState<string[]>([]);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => { setPage(1); }, [selectedLayerId, filters, groupBy, sortKey, sortDir]);
 
   const filteredRows = useMemo(() => {
     const simpleFilters: ColumnFilter[] = filters.map(({ key, operator, value }) => ({ key, operator, value }));
@@ -222,7 +226,12 @@ export default function LayerAttributeTable({ layers, selectedLayerId, onLayerCh
           <Table<TableNode>
             key={`${layer.id}-${groupBy.join('|') || 'flat'}`}
             size="small" bordered rowKey={(row) => isTableGroupRow(row) ? row.key : row.__id}
-            columns={tableColumns} dataSource={groupedData} pagination={false}
+            columns={tableColumns} dataSource={groupedData}
+            pagination={{
+              current: page, pageSize, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100],
+              showTotal: (total, range) => `${numberText(range[0])}–${numberText(range[1])} / ${numberText(total)}`,
+              onChange: (nextPage, nextSize) => { setPageSize(nextSize); setPage(nextSize === pageSize ? nextPage : 1); },
+            }}
             scroll={{ x: Math.max(980, columns.reduce((sum, c) => sum + c.width, 0)), y: 190 }}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.attributeTable.noRows')} /> }}
             rowClassName={(row) => isTableGroupRow(row) ? 'attribute-group-row' : 'attribute-data-row'}
