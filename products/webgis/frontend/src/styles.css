@@ -84,6 +84,8 @@ p { line-height: 1.85; }
 .layer-opacity-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
 .layer-opacity-row .ant-slider { flex: 1; margin: 4px 4px; }
 .layer-opacity-row b { min-width: 36px; text-align: end; font-size: 10.5px; color: #47605b; }
+.layer-opacity-row .layer-style-trigger.ant-btn { width: auto !important; height: 25px !important; min-width: 0; padding: 0 7px !important; flex: none; border-radius: 8px !important; background: var(--brand-soft); color: var(--brand); font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+.layer-opacity-row .layer-style-trigger.ant-btn:hover { background: #d9efe9 !important; color: #0b5f58 !important; }
 
 /* Login */
 .login-page { min-height: 100vh; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 28px; background: #e8f1ef; }

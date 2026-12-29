@@ -1410,6 +1410,15 @@ export default function MapPage() {
                       <span>{t('map.layers.opacity')}</span>
                       <Slider min={0.1} max={1} step={0.05} value={layerPrefs[layer.id]?.opacity ?? 1} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={`${t('map.layers.opacity')} ${layer.title}`} />
                       <b>{Math.round((layerPrefs[layer.id]?.opacity ?? 1) * 100)}%</b>
+                      <Tooltip title={t('map.layers.symbology')}>
+                        <Button
+                          type="text" size="small" className="layer-style-trigger" icon={<BgColorsOutlined />}
+                          aria-label={`${t('map.layers.symbology')} — ${layer.title}`}
+                          onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}
+                        >
+                          {t('map.layers.symbology')}
+                        </Button>
+                      </Tooltip>
                     </div>
                   </div>
                 );
