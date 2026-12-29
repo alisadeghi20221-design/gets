@@ -177,6 +177,7 @@ export default function MapPage() {
   const [uploadingExternal, setUploadingExternal] = useState(false);
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [identify, setIdentify] = useState<IdentifyState>(null);
+  const [identifyMode, setIdentifyMode] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [liveCoords, setLiveCoords] = useState<[number, number] | null>(null);
   const [viewCenter, setViewCenter] = useState<[number, number]>(savedInitialView?.center ?? DEFAULT_VIEW.center);
@@ -289,7 +290,7 @@ export default function MapPage() {
   const styleRef = useRef<any>({});
   styleRef.current = { layerById, typeById, layerPrefs, areaById, areaLayerVisibility, thematicEnabled: thematicState.enabled, thematicColors: thematicResult.colors, externalIds, externalPrefs, selectedFeatureId, searchResultIds, searchMode, language, selectedDraftIds };
   const clickRef = useRef<any>({});
-  clickRef.current = { entryTool, bottomTab, searchMode, searchResultIds, externalIds, monitorDisplay, language };
+  clickRef.current = { entryTool, bottomTab, searchMode, searchResultIds, externalIds, monitorDisplay, language, identifyMode };
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
   const monitorToolRef = useRef<MonitorTool>(null); monitorToolRef.current = monitorTool;
   const historyRef = useRef<ViewHistory>({ items: [savedInitialView ?? DEFAULT_VIEW], index: 0 });
@@ -494,7 +495,9 @@ export default function MapPage() {
       if (hit) {
         const id = String(hit.getId());
         if (clicks.searchMode === 'filter' && clicks.searchResultIds && !clicks.searchResultIds.includes(id)) { setIdentify(null); setSelectedFeatureId(null); return; }
-        setIdentify({ featureId: id, pixel: [evt.pixel[0], evt.pixel[1]] }); setSelectedFeatureId(id); setMonitorPopup(null);
+        setSelectedFeatureId(id);
+        setIdentify(clicks.identifyMode ? { featureId: id, pixel: [evt.pixel[0], evt.pixel[1]] } : null);
+        setMonitorPopup(null);
         if (clicks.bottomTab === 'entry') setSelectedDraftIds([]);
       } else { setIdentify(null); setSelectedFeatureId(null); if (clicks.bottomTab !== 'entry') setMonitorPopup(null); }
     });
@@ -1115,6 +1118,13 @@ export default function MapPage() {
             </div>
 
             <div className="map-tool-rail map-zoom-rail" role="toolbar" aria-label={t('map.title')}>
+              <Tooltip title={t('map.nav.identify')} placement={language === 'en' ? 'right' : 'left'}>
+                <Button
+                  className="rail-btn" type={identifyMode ? 'primary' : 'text'} icon={<InfoCircleOutlined />}
+                  aria-label={t('map.nav.identify')} aria-pressed={identifyMode}
+                  onClick={() => { if (identifyMode) setIdentify(null); setIdentifyMode((v) => !v); }}
+                />
+              </Tooltip>
               <Tooltip title={t('map.nav.zoomIn')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<ZoomInOutlined />} aria-label={t('map.nav.zoomIn')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) + 1), duration: 180 }); }} /></Tooltip>
               <Tooltip title={t('map.nav.zoomOut')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<ZoomOutOutlined />} aria-label={t('map.nav.zoomOut')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) - 1), duration: 180 }); }} /></Tooltip>
               <Tooltip title={t('map.nav.prevView')} placement={language === 'en' ? 'right' : 'left'}><Button className="rail-btn" icon={<UndoOutlined />} aria-label={t('map.nav.prevView')} disabled={history.index <= 0} onClick={() => goHistory(-1)} /></Tooltip>
