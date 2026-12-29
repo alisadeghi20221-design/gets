@@ -405,6 +405,16 @@ p { line-height: 1.85; }
 .query-hint { background: #f5faf8; border: 1px solid #e3efec; border-radius: 12px; padding: 9px 10px; font-size: 10.5px; color: #5a746e; line-height: 1.9; display: flex; flex-direction: column; gap: 4px; }
 .query-hint code { background: #e7f2ef; color: #1e6157; border-radius: 5px; padding: 1px 5px; font-size: 10px; margin: 2px; display: inline-block; direction: ltr; }
 .style-preview-row { display: flex; align-items: center; gap: 11px; border-radius: 13px; border: 1px solid var(--line); background: #f8fbfa; padding: 11px; margin-top: 4px; }
+.style-preview-box { display: flex; align-items: center; gap: 12px; border-radius: 14px; border: 1px solid #d8e8e4; background: linear-gradient(145deg, #f5fbf9, #fff); padding: 10px 12px; margin-top: 4px; }
+.style-preview-box > div:last-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.style-preview-box strong { font-size: 12.5px; font-weight: 800; color: #21473f; }
+.style-preview-box small { font-size: 10.5px; line-height: 1.75; color: var(--muted); }
+.symbology-preview { width: 76px; height: 76px; flex: none; border-radius: 13px; border: 1px solid #dbeae6; background-color: #fff; background-image: linear-gradient(45deg, #eef5f3 25%, transparent 25%), linear-gradient(-45deg, #eef5f3 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef5f3 75%), linear-gradient(-45deg, transparent 75%, #eef5f3 75%); background-size: 12px 12px; background-position: 0 0, 0 6px, 6px -6px, -6px 0; display: grid; place-items: center; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55); }
+.style-preview-svg { display: block; overflow: visible; }
+.symbology-file-field { border: 1px solid var(--line); border-radius: 13px; background: #fff; padding: 10px 11px; }
+.symbology-file-field .panel-field-label { margin-top: 0; }
+.button-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.button-row .ant-btn { font-size: 11px; height: 29px; padding-inline: 8px; }
 .style-preview-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .style-preview-row strong { font-size: 13px; }
 .style-preview-row small { color: var(--muted); font-size: 10.5px; line-height: 1.7; }

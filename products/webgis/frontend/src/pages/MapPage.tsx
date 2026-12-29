@@ -41,7 +41,7 @@ import { getArea, getLength } from 'ol/sphere';
 import { extend as extendExtent } from 'ol/extent';
 import { defaults as defaultControls, OverviewMap, ScaleLine } from 'ol/control';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
-import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style, Text } from 'ol/style';
+import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import { api, buildQuery, uploadApi } from '../api';
 import type { BasemapCatalogResponse, Catalog, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
 import { PERM } from '../types';
@@ -59,6 +59,7 @@ import {
 import type {
   DefectDisplayMode, DraftFeature, EntryDrawMode, ExternalLayerPref, LabelConfig, LayerPref, MonitoringData, MonitoringDisplay, MonitorSelection, ScaleLock, ThematicConfig, ThematicResult, ViewHistory, ViewSnapshot,
 } from '../map/clientTypes';
+import { HATCH_PATTERN_KEYS, LINE_DASH_KEYS, MARKER_SHAPE_KEYS, StylePreview, hatchFillFor, styleWithDefaults, withAlpha } from '../map/symbology';
 
 const GEO = new GeoJSON();
 const DEFAULT_VIEW: ViewSnapshot = { center: [51.405, 35.705], zoom: 11.2, rotation: 0 };
@@ -192,6 +193,7 @@ export default function MapPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [quickQuery, setQuickQuery] = useState('');
   const [styleLayerId, setStyleLayerId] = useState<string | null>(null);
+  const [savingLayerStyle, setSavingLayerStyle] = useState(false);
   const [thematicState, setThematicState] = useState<{ enabled: boolean; layerId: string | null; field1: string; field2: string | null }>({ enabled: false, layerId: null, field1: '', field2: null });
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
@@ -335,8 +337,8 @@ export default function MapPage() {
   const undoDrafts = () => setDraftHistory((h) => h.past.length === 0 ? h : { past: h.past.slice(0, -1), present: h.past[h.past.length - 1], future: [h.present, ...h.future] });
   const redoDrafts = () => setDraftHistory((h) => h.future.length === 0 ? h : { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) });
 
-  function markerImage(shape: string | undefined, color: string, radius: number) {
-    const fill = new Fill({ color }); const stroke = new Stroke({ color: '#ffffff', width: Math.max(1.2, radius * 0.17) });
+  function markerImage(shape: string | undefined, color: string, radius: number, strokeColor = '#ffffff', strokeWidth?: number) {
+    const fill = new Fill({ color }); const stroke = new Stroke({ color: strokeColor, width: strokeWidth ?? Math.max(1.2, radius * 0.17) });
     switch (shape) {
       case 'triangle': return new RegularShape({ points: 3, radius: radius * 1.15, radius2: 0, fill, stroke });
       case 'square': return new RegularShape({ points: 4, radius, radius2: radius, angle: Math.PI / 4, fill, stroke });
@@ -346,10 +348,10 @@ export default function MapPage() {
       default: return new CircleStyle({ radius, fill, stroke });
     }
   }
-  function markerStyle(shape: string | undefined, color: string, radius: number, rotation = 0) {
-    if ((!shape || shape === 'circle') && rotation === 0) return markerImage('circle', color, radius);
-    if ((!shape || shape === 'circle') && rotation !== 0) return new RegularShape({ points: 3, radius: radius * 1.2, radius2: radius * 0.35, rotation, fill: new Fill({ color }), stroke: new Stroke({ color: '#ffffff', width: 1.5 }) });
-    const base = markerImage(shape, color, radius) as RegularShape; if (rotation !== 0) base.setRotation(rotation); return base;
+  function markerStyle(shape: string | undefined, color: string, radius: number, rotation = 0, strokeColor = '#ffffff', strokeWidth?: number) {
+    if ((!shape || shape === 'circle') && rotation === 0) return markerImage('circle', color, radius, strokeColor, strokeWidth);
+    if ((!shape || shape === 'circle') && rotation !== 0) return new RegularShape({ points: 3, radius: radius * 1.2, radius2: radius * 0.35, rotation, fill: new Fill({ color }), stroke: new Stroke({ color: strokeColor, width: strokeWidth ?? 1.5 }) });
+    const base = markerImage(shape, color, radius, strokeColor, strokeWidth) as RegularShape; if (rotation !== 0) base.setRotation(rotation); return base;
   }
   function mainStyle(feature: FeatureLike, resolution: number): Style[] | undefined {
     const s = styleRef.current; const layerId = feature.get('layerId') as string; const layer = s.layerById.get(layerId) as LayerDef | undefined;
@@ -357,22 +359,28 @@ export default function MapPage() {
     if (s.externalIds.has(layerId)) { const ext = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId); if (!ext) return undefined; }
     if (s.searchMode === 'filter' && s.searchResultIds && !s.searchResultIds.includes(String(feature.getId()))) return undefined;
     const pref: LayerPref = s.layerPrefs[layerId] ?? {}; if (pref.visible === false) return undefined;
-    const opacity = pref.opacity ?? 1; const base: LayerStyle = { ...(layer.style ?? {}), ...(pref.style ?? {}) };
-    const extColor = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId)?.color;
-    const color = (s.thematicEnabled ? s.thematicColors[String(feature.getId())] : undefined) ?? extColor ?? styleColor(base);
+    const opacity = pref.opacity ?? 1;
+    const rich = styleWithDefaults({ ...(layer.style ?? {}), ...(pref.style ?? {}) });
+    const extColor = s.externalPrefs.find((p: ExternalLayerPref) => p.layerId === layerId)?.color as string | undefined;
+    const overrideColor = (s.thematicEnabled ? s.thematicColors[String(feature.getId())] : undefined) ?? extColor;
+    if (overrideColor) { rich.fillColor = overrideColor; rich.strokeColor = overrideColor; rich.color = overrideColor; }
     const zoom = mapRef.current?.getView().getZoomForResolution(resolution) ?? 12; const type = feature.getGeometry()?.getType(); const styles: Style[] = [];
     const selected = s.selectedFeatureId === String(feature.getId());
     if (type === 'Point' || type === 'MultiPoint') {
-      const radius = Math.max(3, base.radius ?? 6);
-      styles.push(new Style({ image: markerStyle(base.markerShape, color, selected ? radius + 2 : radius)}));
+      const radius = Math.max(3, rich.radius);
+      const image = rich.markerImage && /^data:image\/png;base64,/i.test(rich.markerImage)
+        ? new Icon({ src: rich.markerImage, anchor: [0.5, 0.5], width: Math.round(Math.min(120, Math.max(16, radius * 3.2))), opacity })
+        : markerStyle(rich.markerShape, withAlpha(rich.fillColor, Math.max(0.85, rich.fillOpacity) * opacity, '#0f766e'), selected ? radius + 2 : radius, 0, withAlpha(rich.strokeColor, 0.95 * opacity, '#0b5c68'), Math.max(1, rich.strokeWidth) * opacity);
+      styles.push(new Style({ image }));
     } else if (type === 'LineString' || type === 'MultiLineString') {
-      const width = Math.max(1, base.strokeWidth ?? 2.5); const dash = base.lineDash === 'dashed' ? [9, 6] : base.lineDash === 'dotted' ? [2, 5] : undefined;
-      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5, lineCap: 'round' })}));
-      styles.push(new Style({ stroke: new Stroke({ color: hexToRgba(base.strokeColor || color, 0.92 * opacity), width: selected ? width + 1.5 : width, lineDash: dash, lineCap: 'round', lineJoin: 'round' })}));
+      const width = Math.max(0.5, rich.strokeWidth);
+      const dash = rich.lineDash === 'dashed' ? [8, 6] : rich.lineDash === 'dotted' ? [2, 6] : undefined;
+      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5, lineCap: 'round' }) }));
+      styles.push(new Style({ stroke: new Stroke({ color: withAlpha(rich.strokeColor, 0.95 * opacity, '#0b5c68'), width: selected ? width + 2 : width, lineDash: dash, lineCap: 'round', lineJoin: 'round' }) }));
     } else if (type === 'Polygon' || type === 'MultiPolygon') {
-      const alpha = (base.fillOpacity ?? 0.24) * opacity; const width = Math.max(1, base.strokeWidth ?? 2);
-      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5 }), fill: new Fill({ color: 'rgba(255,255,255,.25)' })}));
-      styles.push(new Style({ fill: new Fill({ color: hexToRgba(color, alpha) }), stroke: new Stroke({ color: hexToRgba(base.strokeColor || color, 0.95 * opacity), width: selected ? width + 1.5 : width })}));
+      const width = Math.max(0.5, rich.strokeWidth);
+      if (selected) styles.push(new Style({ stroke: new Stroke({ color: 'rgba(255,255,255,.95)', width: width + 5 }), fill: new Fill({ color: 'rgba(255,255,255,.06)' }) }));
+      styles.push(new Style({ fill: hatchFillFor(rich, opacity), stroke: new Stroke({ color: withAlpha(rich.strokeColor, 0.95 * opacity, '#0b5c68'), width: selected ? width + 2 : width, lineDash: rich.lineDash === 'dashed' ? [8, 6] : rich.lineDash === 'dotted' ? [2, 6] : undefined, lineJoin: 'round', lineCap: 'round' }) }));
     }
     const label = pref.label;
     if (label?.field && zoom >= label.minZoom && zoom <= label.maxZoom) {
@@ -380,7 +388,7 @@ export default function MapPage() {
       if (raw !== null && raw !== undefined && raw !== '') {
         const schema = s.typeById.get(feature.get('typeId') as string)?.schema?.fields?.find((f: any) => f.key === label.field);
         const text = schema?.enumValues ? schema.enumValues.find((v: any) => v.code === raw)?.title ?? String(raw) : typeof raw === 'boolean' ? (raw ? t('common.yes') : t('common.no')) : String(raw);
-        styles.push(new Style({ text: new Text({ text, font: `600 ${Math.max(8, label.fontSize)}px Vazirmatn, Tahoma, sans-serif`, fill: new Fill({ color: label.color || '#142622' }), stroke: new Stroke({ color: 'rgba(255,255,255,.92)', width: 3 }), offsetY: type === 'Point' || type === 'MultiPoint' ? -(Math.max(3, base.radius ?? 6) + 9) : -10, overflow: true, placement: 'point' })}));
+        styles.push(new Style({ text: new Text({ text, font: `600 ${Math.max(8, label.fontSize)}px Vazirmatn, Tahoma, sans-serif`, fill: new Fill({ color: label.color || '#142622' }), stroke: new Stroke({ color: 'rgba(255,255,255,.92)', width: 3 }), offsetY: type === 'Point' || type === 'MultiPoint' ? -(Math.max(3, rich.radius) + 9) : -10, overflow: true, placement: 'point' }) }));
       }
     }
     return styles.length > 0 ? styles : undefined;
@@ -987,7 +995,41 @@ export default function MapPage() {
   }
   const activeStyleLayer = styleLayerId ? layerById.get(styleLayerId) ?? null : null;
   const activeStylePref = styleLayerId ? layerPrefs[styleLayerId] ?? {} : {};
-  const activeStyle: LayerStyle = { ...(activeStyleLayer?.style ?? {}), ...(activeStylePref.style ?? {}) };
+  const activeStyle: Required<LayerStyle> = styleWithDefaults({ ...(activeStyleLayer?.style ?? {}), ...(activeStylePref.style ?? {}) });
+  const updateActiveStyle = (patch: Partial<LayerStyle>) => {
+    if (!styleLayerId) return;
+    updateLayerPref(styleLayerId, { style: { ...(activeStylePref.style ?? {}), ...patch } });
+  };
+  const handleActiveMarkerFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.type !== 'image/png') { message.warning(t('map.style.pngOnly')); return; }
+    if (file.size > 512 * 1024) { message.warning(t('map.style.pngSizeLimit')); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result.startsWith('data:image/png;base64,')) { message.warning(t('map.style.pngInvalid')); return; }
+      const image = new window.Image();
+      image.onload = () => {
+        if (image.width > 1024 || image.height > 1024) { message.warning(t('map.style.pngDimensionsLimit')); return; }
+        updateActiveStyle({ markerImage: result });
+      };
+      image.onerror = () => message.warning(t('map.style.pngInvalid'));
+      image.src = result;
+    };
+    reader.onerror = () => message.error(t('map.style.pngInvalid'));
+    reader.readAsDataURL(file);
+  };
+  const applyStyleToLayer = async () => {
+    if (!activeStyleLayer || savingLayerStyle) return;
+    setSavingLayerStyle(true);
+    try {
+      await api(`/api/v1/admin/layers/${activeStyleLayer.id}/style`, { method: 'PUT', body: { ...activeStyle } });
+      await queryClient.invalidateQueries({ queryKey: ['catalog'] });
+      message.success(t('map.style.savedGlobally'));
+    } catch (error) { showApiError(error); } finally { setSavingLayerStyle(false); }
+  };
   const styleFieldOptions = fieldsFor(styleLayerId);
   const thematicFieldOptions = fieldsFor(thematicState.layerId);
   const identifyFeature = identify ? features.find((f) => f.id === identify.featureId) ?? null : null;
@@ -1494,20 +1536,82 @@ export default function MapPage() {
             <div className="panel-stack style-drawer">
               <label className="panel-field-label" htmlFor="style-layer-select">{t('map.style.layer')}</label>
               <Select id="style-layer-select" style={{ width: '100%' }} value={styleLayerId ?? undefined} options={searchableLayers.map((l) => ({ value: l.id, label: l.title }))} onChange={(v) => setStyleLayerId(String(v))} />
-              {activeStyleLayer ? (
+              {activeStyleLayer ? (() => {
+                const kind = activeStyleLayer.geometryKind;
+                const isPoint = kind === 'Point';
+                const isLine = kind === 'LineString';
+                const isPolygon = kind === 'Polygon';
+                return (
                 <>
-                  <div className="style-preview-row">
-                    <span className={`legend-swatch legend-${activeStyleLayer.geometryKind.toLowerCase()} large`} style={{ color: styleColor(activeStyle), background: activeStyleLayer.geometryKind === 'Point' ? styleColor(activeStyle) : undefined, borderColor: styleColor(activeStyle) }} />
-                    <div><strong>{activeStyleLayer.title}</strong><small>{t('map.style.saveProfileHint')}</small></div>
+                  <div className="style-preview-box">
+                    <div className="symbology-preview"><StylePreview style={activeStyle} geometryKind={kind} size={70} /></div>
+                    <div><strong>{t('map.style.previewTitle')}</strong><small>{t('map.style.saveProfileHint')}</small></div>
                   </div>
-                  <div className="form-row">
-                    <label>{t('map.style.color')}<input type="color" value={/^#[0-9a-f]{6}$/i.test(styleColor(activeStyle)) ? styleColor(activeStyle) : '#0f766e'} onChange={(e) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), fillColor: e.target.value, color: e.target.value, strokeColor: e.target.value } })} /></label>
-                    <label>{t('map.style.shape')}<Select size="small" value={activeStyle.markerShape ?? 'circle'} options={[{ value: 'circle', label: 'circle' }, { value: 'triangle', label: 'triangle' }, { value: 'square', label: 'square' }, { value: 'diamond', label: 'diamond' }, { value: 'star', label: 'star' }, { value: 'cross', label: 'cross' }]} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), markerShape: v as LayerStyle['markerShape'] } })} /></label>
-                  </div>
-                  <div className="form-row">
-                    <label>{t('map.style.radius')}<InputNumber size="small" min={2} max={30} value={activeStyle.radius ?? 6} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), radius: Number(v ?? 6) } })} /></label>
-                    <label>{t('map.style.strokeWidth')}<InputNumber size="small" min={1} max={12} value={activeStyle.strokeWidth ?? 2} onChange={(v) => updateLayerPref(activeStyleLayer.id, { style: { ...(activeStylePref.style ?? {}), strokeWidth: Number(v ?? 2) } })} /></label>
-                  </div>
+                  {meQuery.data?.permissions?.[PERM.ADMIN_LAYERS] ? (
+                    <Button size="small" icon={<SaveOutlined />} loading={savingLayerStyle} onClick={() => { void applyStyleToLayer(); }}>{t('map.style.applyToAll')}</Button>
+                  ) : null}
+                  {isPoint ? (
+                    <div className="symbology-file-field">
+                      <label className="panel-field-label" htmlFor="symbology-png">{t('map.style.pngLabel')}</label>
+                      <input id="symbology-png" type="file" accept="image/png" onChange={handleActiveMarkerFile} aria-label={t('map.style.pngLabel')} className="visually-hidden" />
+                      <div className="button-row">
+                        <Button size="small" icon={<CloudUploadOutlined />} onClick={() => document.getElementById('symbology-png')?.click()}>{t('map.style.pngChoose')}</Button>
+                        {activeStyle.markerImage ? <Button size="small" danger icon={<DeleteOutlined />} onClick={() => updateActiveStyle({ markerImage: '' })}>{t('map.style.pngRemove')}</Button> : null}
+                      </div>
+                      <div className="panel-note">{t('map.style.pngHint')}</div>
+                    </div>
+                  ) : null}
+                  {isPoint && !activeStyle.markerImage ? (
+                    <>
+                      <label className="panel-field-label" htmlFor="symbology-shape">{t('map.style.shape')}</label>
+                      <Select id="symbology-shape" aria-label={t('map.style.shape')} style={{ width: '100%' }} value={activeStyle.markerShape} options={MARKER_SHAPE_KEYS.map((v) => ({ value: v, label: t('map.style.shape_' + v) }))} onChange={(v) => updateActiveStyle({ markerShape: v as LayerStyle['markerShape'] })} />
+                    </>
+                  ) : null}
+                  {isPoint && !activeStyle.markerImage ? (
+                    <div className="form-row">
+                      <label>{t('map.style.markerColor')}<input type="color" value={activeStyle.fillColor} onChange={(e) => updateActiveStyle({ fillColor: e.target.value })} /></label>
+                      <label>{t('map.style.markerSize')}<InputNumber size="small" min={3} max={30} value={activeStyle.radius} onChange={(v) => updateActiveStyle({ radius: Number(v ?? 6) })} /></label>
+                    </div>
+                  ) : null}
+                  {isPoint && activeStyle.markerImage ? (
+                    <div className="form-row">
+                      <label>{t('map.style.pngSize')}<InputNumber size="small" min={3} max={30} value={activeStyle.radius} onChange={(v) => updateActiveStyle({ radius: Number(v ?? 6) })} /></label>
+                    </div>
+                  ) : null}
+                  {isPolygon ? (
+                    <div className="form-row">
+                      <label>{t('map.style.fillColor')}<input type="color" value={activeStyle.fillColor} onChange={(e) => updateActiveStyle({ fillColor: e.target.value })} /></label>
+                      <label>{t('map.style.fillOpacityPercent')}<InputNumber size="small" min={5} max={100} step={5} value={Math.round(activeStyle.fillOpacity * 100)} onChange={(v) => updateActiveStyle({ fillOpacity: Number(v ?? 30) / 100 })} /></label>
+                    </div>
+                  ) : null}
+                  {!activeStyle.markerImage ? (
+                    <>
+                      <div className="form-row">
+                        <label>{isLine ? t('map.style.lineColor') : t('map.style.borderColor')}<input type="color" value={activeStyle.strokeColor} onChange={(e) => updateActiveStyle({ strokeColor: e.target.value, ...(isLine ? { color: e.target.value } : {}) })} /></label>
+                        {isLine || isPolygon ? (
+                          <label>{t('map.style.lineDash')}<Select size="small" value={activeStyle.lineDash} options={LINE_DASH_KEYS.map((v) => ({ value: v, label: t('map.style.dash_' + v) }))} onChange={(v) => updateActiveStyle({ lineDash: v as LayerStyle['lineDash'] })} /></label>
+                        ) : null}
+                      </div>
+                      <div className="form-row">
+                        <label>{isLine ? t('map.style.strokeWidthLine') : t('map.style.strokeWidthBorder')}<InputNumber size="small" min={0.5} max={20} step={0.5} value={activeStyle.strokeWidth} onChange={(v) => updateActiveStyle({ strokeWidth: Number(v ?? 2) })} /></label>
+                      </div>
+                    </>
+                  ) : null}
+                  {isPolygon ? (
+                    <>
+                      <label className="panel-field-label" htmlFor="symbology-hatch">{t('map.style.hatchPattern')}</label>
+                      <Select id="symbology-hatch" aria-label={t('map.style.hatchPattern')} style={{ width: '100%' }} value={activeStyle.hatchPattern} options={HATCH_PATTERN_KEYS.map((v) => ({ value: v, label: t('map.style.hatch_' + v) }))} onChange={(v) => updateActiveStyle({ hatchPattern: v as LayerStyle['hatchPattern'] })} />
+                      {activeStyle.hatchPattern !== 'none' ? (
+                        <>
+                          <div className="form-row">
+                            <label>{t('map.style.hatchColor')}<input type="color" value={activeStyle.hatchColor} onChange={(e) => updateActiveStyle({ hatchColor: e.target.value })} /></label>
+                            <label>{t('map.style.hatchOpacity')}<InputNumber size="small" min={5} max={100} step={5} value={Math.round(activeStyle.hatchOpacity * 100)} onChange={(v) => updateActiveStyle({ hatchOpacity: Number(v ?? 65) / 100 })} /></label>
+                          </div>
+                          <label className="panel-field-label">{t('map.style.hatchSpacing')}<InputNumber size="small" min={3} max={24} step={1} value={activeStyle.hatchSpacing} onChange={(v) => updateActiveStyle({ hatchSpacing: Number(v ?? 8) })} /></label>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
                   <div className="slider-row"><label>{t('map.style.opacity')}</label><Slider min={0.1} max={1} step={0.05} value={activeStylePref.opacity ?? 1} onChange={(v) => updateLayerPref(activeStyleLayer.id, { opacity: v })} /><b>{Math.round((activeStylePref.opacity ?? 1) * 100)}%</b></div>
                   <div className="panel-section-title">{t('map.style.labelField')}</div>
                   <Select allowClear style={{ width: '100%' }} placeholder={t('map.style.noLabel')} value={activeStylePref.label?.field} options={styleFieldOptions} onChange={(v) => updateLayerPref(activeStyleLayer.id, { label: v ? { field: String(v), color: '#142622', fontSize: 11, minZoom: 10, maxZoom: 19 } : null })} />
@@ -1526,7 +1630,8 @@ export default function MapPage() {
                   <div className="panel-section-title">{t('map.style.tooltipFields')}</div>
                   <Select mode="multiple" allowClear style={{ width: '100%' }} placeholder={t('map.style.noTooltip')} value={activeStylePref.tooltipFields ?? []} options={styleFieldOptions} onChange={(v) => updateLayerPref(activeStyleLayer.id, { tooltipFields: v.map(String) })} />
                 </>
-              ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} />}
+                );
+              })() : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} />}
             </div>
           ) : null}
 
