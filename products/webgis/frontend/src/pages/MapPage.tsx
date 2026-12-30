@@ -3,7 +3,7 @@ import {
   Alert, App as AntApp, Button, Checkbox, Drawer, Empty, Input, InputNumber, Modal, Result, Segmented, Select, Slider, Space, Spin, Table, Tag, Tooltip,
 } from 'antd';
 import {
-  AimOutlined, AppstoreOutlined, BgColorsOutlined, BorderOutlined, ClearOutlined, CloseOutlined, CloudUploadOutlined,
+  AimOutlined, AppstoreOutlined, BgColorsOutlined, BorderOutlined, CheckOutlined, ClearOutlined, CloseOutlined, CloudUploadOutlined,
   ColumnWidthOutlined, CompassOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EnvironmentOutlined, FilePdfOutlined,
   FileTextOutlined, FolderOpenOutlined, GlobalOutlined, HomeOutlined, InfoCircleOutlined, LeftOutlined, MinusOutlined, NodeIndexOutlined,
   PlusOutlined, PrinterOutlined, PushpinOutlined, RedoOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined,
@@ -173,7 +173,7 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   const [hiddenBasemapKeys, setHiddenBasemapKeys] = useState<string[]>(() => readLocal('webgis.hiddenBasemaps', []));
   const [layerPrefs, setLayerPrefs] = useState<Record<string, LayerPref>>(() => readLocal('webgis.layerPrefs', {}));
   const [areaLayerVisibility, setAreaLayerVisibility] = useState<Record<string, boolean>>(() => readLocal('webgis.areaLayerVisibility', {}));
-  const [collapsedAreas, setCollapsedAreas] = useState<Record<string, boolean>>({});
+  const [expandedLayerIds, setExpandedLayerIds] = useState<Record<string, boolean>>({});
   const [externalPrefs, setExternalPrefs] = useState<ExternalLayerPref[]>(() => readLocal('webgis.externalPrefs', []));
   const [removedExternalIds, setRemovedExternalIds] = useState<string[]>(() => readLocal('webgis.removedExternalIds', []));
   const [uploadingExternal, setUploadingExternal] = useState(false);
@@ -1192,6 +1192,26 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
     layers: orgLayers.map((layer) => ({ layer, count: features.filter((f) => f.properties.areaId === area.id && f.properties.layerId === layer.id).length }))
       .filter((entry) => entry.count > 0 || features.length === 0),
   })).filter((group) => group.layers.length > 0);
+  const layerGroups = orgLayers.map((layer) => {
+    const entries = areaGroups.flatMap(({ area, layers: areaLayers }) => {
+      const entry = areaLayers.find((item) => item.layer.id === layer.id);
+      return entry ? [{ area, count: entry.count }] : [];
+    });
+    return {
+      layer,
+      entries,
+      count: entries.reduce((sum, entry) => sum + entry.count, 0),
+      typeTitle: typeById.get(layer.typeId)?.title ?? '',
+      visibleAreas: entries.filter(({ area }) => isLayerVisibleInArea(layer, area)).length,
+    };
+  });
+  const visibleLayerCount = layerGroups.filter(({ layer, entries }) =>
+    entries.length > 0 ? entries.some(({ area }) => isLayerVisibleInArea(layer, area)) : layerPrefs[layer.id]?.visible !== false).length;
+  const displayCount = (value: number) => language === 'en' ? value.toLocaleString('en-US') : value.toLocaleString('fa-IR');
+  const legendLayers = [
+    ...orgLayers.filter(isLayerVisibleAnywhere),
+    ...externalLayers.map((entry) => entry.layer).filter((layer) => layerPrefs[layer.id]?.visible !== false),
+  ];
   const toggleAreaVisibility = (area: AreaInfo, groupLayers: LayerDef[], checked: boolean) => {
     setAreaLayerVisibility((prev) => { const next = { ...prev }; for (const layer of groupLayers) next[`${area.code}:${layer.code}`] = checked; return next; });
     if (checked) setLayerPrefs((prev) => { const next = { ...prev }; for (const layer of groupLayers) if (next[layer.id]?.visible === false) next[layer.id] = { ...next[layer.id], visible: true }; return next; });
@@ -1199,6 +1219,28 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   const toggleAreaLayerVisibility = (area: AreaInfo, layer: LayerDef, checked: boolean) => {
     setAreaLayerVisibility((prev) => ({ ...prev, [`${area.code}:${layer.code}`]: checked }));
     if (checked && layerPrefs[layer.id]?.visible === false) updateLayerPref(layer.id, { visible: true });
+  };
+  const toggleLayerVisibility = (layer: LayerDef, entries: { area: AreaInfo; count: number }[], checked: boolean) => {
+    if (entries.length > 0) {
+      setAreaLayerVisibility((prev) => {
+        const next = { ...prev };
+        for (const { area } of entries) next[`${area.code}:${layer.code}`] = checked;
+        return next;
+      });
+    }
+    updateLayerPref(layer.id, { visible: checked });
+  };
+  const setAllOrgLayersVisible = (visible: boolean) => {
+    setAreaLayerVisibility((prev) => {
+      const next = { ...prev };
+      for (const area of areas) for (const layer of orgLayers) next[`${area.code}:${layer.code}`] = visible;
+      return next;
+    });
+    setLayerPrefs((prev) => {
+      const next = { ...prev };
+      for (const layer of orgLayers) next[layer.id] = { ...(next[layer.id] ?? {}), visible };
+      return next;
+    });
   };
   const choosePanel = (key: PanelKey) => setPanel((prev) => prev === key ? null : key);
   const toggleBottom = (tab: Exclude<BottomTab, null>) => setBottomTab((prev) => prev === tab ? null : tab);
@@ -1262,9 +1304,6 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
               <span className="rail-sep" />
               <Tooltip title={t('map.panelEntry')} placement={language === 'en' ? 'right' : 'left'}>
                 <Button className="rail-btn" type={bottomTab === 'entry' ? 'primary' : 'text'} icon={<NodeIndexOutlined />} aria-label={t('map.panelEntry')} aria-pressed={bottomTab === 'entry'} onClick={() => { toggleBottom('entry'); setEntryTool('select'); }} />
-              </Tooltip>
-              <Tooltip title={t('map.panelMonitor')} placement={language === 'en' ? 'right' : 'left'}>
-                <Button className="rail-btn" type={bottomTab === 'monitor' ? 'primary' : 'text'} icon={<AimOutlined />} aria-label={t('map.panelMonitor')} aria-pressed={bottomTab === 'monitor'} onClick={() => { toggleBottom('monitor'); setMonitorTool(null); setMonitorDisplayPersisted((p) => (p.showDefects || p.showIncidents || p.showVisitBases || p.showGps || p.showVisitPolygon) ? p : { ...p, showDefects: true, showIncidents: true }); }} />
               </Tooltip>
             </div>
 
@@ -1374,7 +1413,6 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
               <div className="dock-head">
                 <div className="dock-tabs">
                   <button type="button" className={bottomTab === 'entry' ? 'active' : ''} onClick={() => setBottomTab('entry')}><NodeIndexOutlined /> {t('map.entry.title')}</button>
-                  <button type="button" className={bottomTab === 'monitor' ? 'active' : ''} onClick={() => setBottomTab('monitor')}><AimOutlined /> {t('map.monitor.title')}</button>
                   <button type="button" className={bottomTab === 'results' ? 'active' : ''} onClick={() => setBottomTab('results')}><TableOutlined /> {t('map.search.results')} {searchResultIds ? <span className="dock-count">{searchResultFeatures.length}</span> : null}</button>
                   {tableLayerId ? <button type="button" className={bottomTab === 'table' ? 'active' : ''} onClick={() => setBottomTab('table')}><TableOutlined /> {t('map.attributeTable.title')}</button> : null}
                 </div>
@@ -1621,92 +1659,149 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
           aria-label={panel ? panelTitle[panel] : ''}
         >
           {panel === 'layers' ? (
-            <div className="panel-stack">
-              <Alert type="info" showIcon title={t('map.savedLocal')} />
-              <div className="panel-section-title">{t('map.layers.areasTitle')} <Tag color="cyan">{areas.length}</Tag></div>
-              <div className="panel-note">{t('map.attributeTable.hint')}</div>
-              {areaGroups.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : areaGroups.map(({ area, layers: areaLayers }) => {
-                const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
-                const allChecked = checks.length > 0 && checks.every(Boolean);
-                const someChecked = checks.some(Boolean) && !allChecked;
-                const total = areaLayers.reduce((sum, item) => sum + item.count, 0);
-                const collapsed = collapsedAreas[area.id] === true;
-                return (
-                  <div key={area.id} className="area-tree-group">
-                    <div className="area-tree-head">
-                      <Checkbox checked={allChecked} indeterminate={someChecked} onChange={(e) => toggleAreaVisibility(area, areaLayers.map((item) => item.layer), e.target.checked)} aria-label={t('map.layers.toggleArea') + ' ' + area.title} />
-                      <button type="button" className="area-tree-toggle" onClick={() => setCollapsedAreas((prev) => ({ ...prev, [area.id]: !collapsed }))} aria-expanded={!collapsed} aria-label={area.title}>
-                        <RightOutlined className={collapsed ? '' : 'open'} />
-                      </button>
-                      <span className="area-tree-title">{area.title}</span>
-                      <Tag color="cyan" className="area-tree-code">{area.code}</Tag>
-                      <span className="area-tree-count">{language === 'en' ? total : total.toLocaleString('fa-IR')}</span>
-                    </div>
-                    {!collapsed ? (
-                      <div className="area-tree-children">
-                        {areaLayers.map(({ layer, count }) => {
-                          const visible = isLayerVisibleInArea(layer, area);
-                          const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
-                          return (
-                            <div key={area.id + '-' + layer.id} className={`layer-pref-card${visible ? '' : ' layer-off'}${targetLayerId === layer.id ? ' target' : ''}`}>
-                              <div className="layer-pref-head">
-                                <Checkbox checked={visible} onChange={(e) => toggleAreaLayerVisibility(area, layer, e.target.checked)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`} />
-                                <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()}`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
-                                <Tooltip title={t('map.attributeTable.title')}>
-                                  <Button
-                                    type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />}
-                                    aria-label={`${t('map.attributeTable.title')} - ${layer.title}`}
-                                    onClick={() => openLayerTable(layer.id)}
-                                  />
-                                </Tooltip>
-                                <span className="layer-pref-title">{layer.title}</span>
-                                <span className="layer-pref-count">{language === 'en' ? count : count.toLocaleString('fa-IR')}</span>
-                                {targetLayerId === layer.id ? <Tag color="cyan">{t('map.layers.target')}</Tag> : <Button size="small" type="text" onClick={() => setTargetLayerId(layer.id)}>{t('map.layers.target')}</Button>}
-                              </div>
-                              <div className="layer-opacity-row">
-                                <span>{t('map.layers.opacity')}</span>
-                                <Slider min={0.1} max={1} step={0.05} value={layerPrefs[layer.id]?.opacity ?? 1} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={t('map.layers.opacity') + ' ' + layer.title} />
-                                <b>{Math.round((layerPrefs[layer.id]?.opacity ?? 1) * 100)}%</b>
-                                <Tooltip title={t('map.layers.symbology')}>
-                                  <Button
-                                    type="text" size="small" className="layer-style-trigger" icon={<BgColorsOutlined />}
-                                    aria-label={t('map.layers.symbology') + ' - ' + layer.title}
-                                    onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}
-                                  >
-                                    {t('map.layers.symbology')}
-                                  </Button>
-                                </Tooltip>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-              <div className="panel-section-title">{t('map.layers.externalGroup')}</div>
-              {externalLayers.length === 0 ? <div className="panel-note">{t('map.external.noLayers')}</div> : externalLayers.map(({ pref, layer }) => (
-                <div className="layer-pref-head compact" key={layer.id}>
-                  <span className="legend-swatch legend-point" style={{ background: pref.color }} />
-                  <Tooltip title={t('map.attributeTable.title')}>
-                    <Button
-                      type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />}
-                      aria-label={`${t('map.attributeTable.title')} - ${pref.title || layer.title}`}
-                      onClick={() => openLayerTable(layer.id)}
-                    />
-                  </Tooltip>
-                  <span className="layer-pref-title">{pref.title || layer.title}</span>
-                  <Button size="small" type="text" icon={<AimOutlined />} onClick={() => fitExternalLayerById(layer.id)} />
+            <div className="layers-panel">
+              <div className="layers-overview">
+                <div className="layers-overview-copy">
+                  <strong>{t('map.layers.activeSummary', { visible: displayCount(visibleLayerCount), total: displayCount(orgLayers.length) })}</strong>
+                  <small>{t('map.layers.featureCount', { n: displayCount(features.length) })}{areas.length > 0 ? ` · ${displayCount(areas.length)} ${t('common.area')}` : ''}</small>
                 </div>
-              ))}
-              <div className="panel-section-title">{t('map.layers.legend')}</div>
-              <div className="legend-grid">
-                {[...orgLayers.filter(isLayerVisibleAnywhere), ...externalLayers.map((e) => e.layer).filter((l) => layerPrefs[l.id]?.visible !== false)].map((l) => {
-                  const color = externalPrefs.find((p) => p.layerId === l.id)?.color ?? styleColor({ ...(l.style ?? {}), ...(layerPrefs[l.id]?.style ?? {}) });
-                  return <div className="legend-item" key={l.id}><span className={`legend-swatch legend-${l.geometryKind.toLowerCase()}`} style={{ color, background: l.geometryKind === 'Point' ? color : undefined, borderColor: color }} />{l.title}</div>;
-                })}
+                <div className="layers-overview-actions">
+                  <Button type="text" size="small" onClick={() => setAllOrgLayersVisible(true)}>{t('map.layers.showAll')}</Button>
+                  <Button type="text" size="small" onClick={() => setAllOrgLayersVisible(false)}>{t('map.layers.hideAll')}</Button>
+                </div>
               </div>
+
+              {areaGroups.length > 0 ? (
+                <div className="layers-areas">
+                  <div className="layers-block-title">{t('common.area')}</div>
+                  <div className="layers-area-chips">
+                    {areaGroups.map(({ area, layers: areaLayers }) => {
+                      const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
+                      const allChecked = checks.length > 0 && checks.every(Boolean);
+                      const someChecked = checks.some(Boolean) && !allChecked;
+                      const total = areaLayers.reduce((sum, item) => sum + item.count, 0);
+                      return (
+                        <Tooltip key={area.id} title={`${area.code} · ${area.title}`}>
+                          <button
+                            type="button" role="checkbox" aria-checked={someChecked ? 'mixed' : allChecked}
+                            className={`layers-area-chip${allChecked ? ' is-on' : ''}`}
+                            onClick={() => toggleAreaVisibility(area, areaLayers.map((item) => item.layer), !allChecked)}
+                            aria-label={`${t('map.layers.toggleArea')} ${area.title}`}
+                          >
+                            <span className="layers-area-chip-check">{allChecked ? <CheckOutlined /> : someChecked ? <MinusOutlined /> : null}</span>
+                            <span className="layers-area-chip-name">{area.title}</span>
+                            <span className="layers-area-chip-count">{displayCount(total)}</span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {orgLayers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : (
+                <div className="layers-list">
+                  {layerGroups.map(({ layer, entries, count, typeTitle, visibleAreas }) => {
+                    const isExpanded = expandedLayerIds[layer.id] === true;
+                    const globalVisible = layerPrefs[layer.id]?.visible !== false;
+                    const allVisible = entries.length > 0 ? visibleAreas === entries.length : globalVisible;
+                    const someVisible = entries.length > 0 && visibleAreas > 0 && !allVisible;
+                    const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
+                    const opacity = layerPrefs[layer.id]?.opacity ?? 1;
+                    const isTarget = targetLayerId === layer.id;
+                    const toggleExpanded = () => setExpandedLayerIds((prev) => ({ ...prev, [layer.id]: !prev[layer.id] }));
+                    return (
+                      <section key={layer.id} className={`layer-card${allVisible ? '' : ' is-hidden'}${isExpanded ? ' is-expanded' : ''}${isTarget ? ' is-target' : ''}`}>
+                        <div className="layer-card-head">
+                          <Checkbox
+                            checked={allVisible} indeterminate={someVisible}
+                            onChange={(e) => toggleLayerVisibility(layer, entries, e.target.checked)}
+                            aria-label={`${t('map.layers.toggle')} ${layer.title}`}
+                          />
+                          <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()} layer-card-swatch`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
+                          <button type="button" className="layer-card-toggle" aria-expanded={isExpanded} onClick={toggleExpanded}>
+                            <span className="layer-card-title">{layer.title}</span>
+                            <span className="layer-card-meta">{typeTitle ? `${typeTitle} · ` : ''}{t('map.layers.featureCount', { n: displayCount(count) })}</span>
+                          </button>
+                          {isTarget ? <Tag color="cyan" className="layer-card-target">{t('map.layers.target')}</Tag> : null}
+                          <Tooltip title={t('map.attributeTable.title')}>
+                            <Button type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />} aria-label={`${t('map.attributeTable.title')} - ${layer.title}`} onClick={() => openLayerTable(layer.id)} />
+                          </Tooltip>
+                          <button type="button" className="layer-card-chevron" aria-expanded={isExpanded} aria-label={isExpanded ? t('map.layers.collapse') : t('map.layers.expand')} onClick={toggleExpanded}>
+                            <RightOutlined className={isExpanded ? 'open' : ''} />
+                          </button>
+                        </div>
+                        {isExpanded ? (
+                          <div className="layer-card-body">
+                            <div className="layer-opacity-line">
+                              <span>{t('map.layers.opacity')}</span>
+                              <Slider min={0.1} max={1} step={0.05} value={opacity} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={t('map.layers.opacity') + ' ' + layer.title} />
+                              <strong>{Math.round(opacity * 100)}%</strong>
+                            </div>
+                            <div className="layer-card-actions">
+                              <Button size="small" icon={<BgColorsOutlined />} onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}>{t('map.layers.symbology')}</Button>
+                              <Button size="small" type={isTarget ? 'primary' : 'default'} icon={<AimOutlined />} onClick={() => setTargetLayerId(layer.id)}>{isTarget ? t('map.layers.target') : t('map.layers.setTarget')}</Button>
+                            </div>
+                            {entries.length > 0 ? (
+                              <div className="layer-card-areas">
+                                <div className="layer-card-areas-title">{t('map.layers.displayInAreas')}</div>
+                                <div className="layer-area-options">
+                                  {entries.map(({ area, count: areaCount }) => {
+                                    const active = isLayerVisibleInArea(layer, area);
+                                    return (
+                                      <button key={area.id} type="button" role="checkbox" aria-checked={active} className={`layer-area-toggle${active ? ' is-on' : ''}`} onClick={() => toggleAreaLayerVisibility(area, layer, !active)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`}>
+                                        <span className="layer-area-toggle-check">{active ? <CheckOutlined /> : null}</span>
+                                        <span className="layer-area-toggle-name">{area.title}</span>
+                                        <span className="layer-area-toggle-count">{displayCount(areaCount)}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+
+              {externalLayers.length > 0 ? (
+                <div className="layers-external">
+                  <div className="layers-block-title">{t('map.layers.externalGroup')}<span className="layers-count">{displayCount(externalLayers.length)}</span></div>
+                  <div className="layers-external-list">
+                    {externalLayers.map(({ pref, layer }) => (
+                      <div className="layers-external-row" key={layer.id}>
+                        <span className="legend-swatch legend-point" style={{ background: pref.color }} />
+                        <span className="layer-card-title layers-external-title">{pref.title || layer.title}</span>
+                        <Tooltip title={t('map.attributeTable.title')}>
+                          <Button type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />} aria-label={`${t('map.attributeTable.title')} - ${pref.title || layer.title}`} onClick={() => openLayerTable(layer.id)} />
+                        </Tooltip>
+                        <Tooltip title={t('map.external.zoom')}>
+                          <Button type="text" size="small" className="layers-icon-btn" icon={<AimOutlined />} aria-label={`${t('map.external.zoom')} ${pref.title || layer.title}`} onClick={() => fitExternalLayerById(layer.id)} />
+                        </Tooltip>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <details className="layers-legend">
+                <summary>
+                  <span className="layers-legend-label">{t('map.layers.legend')}</span>
+                  <span className="layers-legend-tail"><span className="layers-count">{displayCount(legendLayers.length)}</span><RightOutlined className="layers-legend-chevron" /></span>
+                </summary>
+                {legendLayers.length === 0 ? <div className="panel-note layers-legend-empty">{t('map.layers.noLayers')}</div> : (
+                  <div className="legend-grid">
+                    {legendLayers.map((l) => {
+                      const color = externalPrefs.find((p) => p.layerId === l.id)?.color ?? styleColor({ ...(l.style ?? {}), ...(layerPrefs[l.id]?.style ?? {}) });
+                      return <div className="legend-item" key={l.id}><span className={`legend-swatch legend-${l.geometryKind.toLowerCase()}`} style={{ color, background: l.geometryKind === 'Point' ? color : undefined, borderColor: color }} />{l.title}</div>;
+                    })}
+                  </div>
+                )}
+              </details>
+              <div className="layers-footnote"><InfoCircleOutlined /><span>{t('map.savedLocal')}</span></div>
             </div>
           ) : null}
 
