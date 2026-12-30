@@ -43,7 +43,7 @@ import { defaults as defaultControls, OverviewMap, ScaleLine } from 'ol/control'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import { api, buildQuery, uploadApi } from '../api';
-import type { AreaInfo, BasemapCatalogResponse, Catalog, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
+import type { AreaInfo, BasemapCatalogResponse, Catalog, EntityType, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
 import { PERM } from '../types';
 import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } from '../utils';
 import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
@@ -220,6 +220,7 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   });
   const drafts = draftHistory.present;
   const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
+  const [postingDrafts, setPostingDrafts] = useState(false);
   const [entryTool, setEntryTool] = useState<EntryTool>('select');
   const [orthoMode, setOrthoMode] = useState<'free' | 'horizontal' | 'vertical'>('free');
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -646,6 +647,89 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   useEffect(() => { writeLocal('webgis.entry.scaleLock', scaleLock); }, [scaleLock]);
   useEffect(() => { writeLocal('webgis.monitoring', monitoring); }, [monitoring]);
   useEffect(() => { setSelectedDraftIds((prev) => { const filtered = prev.filter((id) => drafts.some((d) => d.id === id)); return filtered.length === prev.length ? prev : filtered; }); }, [drafts]);
+  // Spatial-entry metadata workflow: each draft carries the real entity type, area, business code and attributes before it is inserted into a private branch and posted.
+  const entryEntityTypes = catalogQuery.data?.entityTypes ?? [];
+  const entryAreas = areasQuery.data?.items ?? [];
+  const selectedDraft = drafts.find((d) => d.id === selectedDraftIds[0]) ?? null;
+  const compatibleEntryTypes = selectedDraft ? entryEntityTypes.filter((t) => t.geometryKind === selectedDraft.geometry.type) : [];
+  const draftDefaults = (type: EntityType): Record<string, any> => {
+    const attrs: Record<string, any> = {};
+    for (const field of type.schema?.fields ?? []) {
+      if (field.type === 'enum') attrs[field.key] = field.enumValues?.[0]?.code ?? '';
+      else if (field.type === 'boolean') attrs[field.key] = false;
+    }
+    return attrs;
+  };
+  const suggestBusinessCode = (type: EntityType): string => {
+    const prefix = ({ substation: 'SS', tower: 'TW', transformer: 'TR', line: 'LN' } as Record<string, string>)[type.code] ?? type.code.slice(0, 2).toUpperCase();
+    const used = new Set(features.filter((f) => f.properties.typeId === type.id).map((f) => String(f.properties.businessCode)));
+    drafts.forEach((d) => { if (d.businessCode && d.entityTypeId === type.id) used.add(d.businessCode); });
+    let code = ''; let guard = 0;
+    do { code = `${prefix}-${Math.floor(100 + Math.random() * 900)}`; guard += 1; } while (used.has(code) && guard < 100);
+    return code;
+  };
+  const applyEntryType = (draftId: string, type: EntityType) => {
+    commitDrafts((current) => current.map((d) => d.id === draftId ? {
+      ...d, entityTypeId: type.id, attrs: Object.keys(d.attrs ?? {}).length ? d.attrs : draftDefaults(type),
+      businessCode: d.businessCode || suggestBusinessCode(type), areaId: d.areaId || entryAreas[0]?.id,
+    } : d));
+  };
+  const updateDraft = (draftId: string, patch: Partial<DraftFeature>) => commitDrafts((current) => current.map((d) => d.id === draftId ? { ...d, ...patch } : d));
+  useEffect(() => {
+    if (bottomTab !== 'entry' || drafts.length === 0) return;
+    if (!drafts.some((d) => selectedDraftIds.includes(d.id))) setSelectedDraftIds([drafts[drafts.length - 1].id]);
+  }, [bottomTab, drafts, selectedDraftIds]);
+  useEffect(() => {
+    if (bottomTab !== 'entry' || !selectedDraft || selectedDraft.entityTypeId) return;
+    if (compatibleEntryTypes.length === 1) applyEntryType(selectedDraft.id, compatibleEntryTypes[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bottomTab, selectedDraft?.id, selectedDraft?.entityTypeId, entryEntityTypes.length, entryAreas.length]);
+
+  const finalizeEntryDrafts = async () => {
+    if (postingDrafts) return;
+    if (drafts.length === 0) { message.info('هیچ پیش‌نویسی برای ثبت وجود ندارد'); return; }
+    for (const draft of drafts) {
+      if (!draft.entityTypeId || !draft.areaId || !String(draft.businessCode ?? '').trim()) {
+        setSelectedDraftIds([draft.id]);
+        message.warning(`برای «${draft.name}» نوع عارضه، امور و کد کسب‌وکار را کامل کنید`); return;
+      }
+      const type = entryEntityTypes.find((t) => t.id === draft.entityTypeId);
+      if (!type || type.geometryKind !== draft.geometry.type) { setSelectedDraftIds([draft.id]); message.warning(`نوع عارضه انتخاب‌شده با هندسه «${draft.name}» سازگار نیست`); return; }
+      const missing = (type.schema?.fields ?? []).filter((f) => f.required && (draft.attrs?.[f.key] === undefined || draft.attrs?.[f.key] === null || draft.attrs?.[f.key] === '')).map((f) => f.title);
+      if (missing.length > 0) { setSelectedDraftIds([draft.id]); message.warning(`فیلدهای الزامی «${type.title}» را کامل کنید: ${missing.join('، ')}`); return; }
+    }
+    setPostingDrafts(true);
+    let branchId: string | null = null;
+    try {
+      const branch = await api<{ branch: { id: string } }>('/api/v1/versions/branches', { method: 'POST', body: { name: `درج مکانی ${new Date().toLocaleString('fa-IR')}` } });
+      branchId = branch.branch.id;
+      let lastCreated: { id: string } | null = null;
+      for (const draft of drafts) {
+        lastCreated = await api<{ id: string }>('/api/v1/features', { method: 'POST', body: {
+          branchId, typeId: draft.entityTypeId, areaId: draft.areaId, businessCode: String(draft.businessCode).trim(), attrs: draft.attrs ?? {}, geometry: draft.geometry,
+        } });
+      }
+      const reconciled = await api<{ planId: string | null; targetRevision: number; conflicts: unknown[] }>(`/api/v1/versions/branches/${branchId}/reconcile`, { method: 'POST', body: { branchId } });
+      if (!reconciled.planId || (reconciled.conflicts?.length ?? 0) > 0) {
+        throw new Error('در انتشار نسخه تداخل ایجاد شد؛ پیش‌نویس‌ها حفظ شدند. لطفاً دوباره تلاش کنید.');
+      }
+      await api(`/api/v1/versions/branches/${branchId}/post`, { method: 'POST', body: { planId: reconciled.planId, targetRevision: reconciled.targetRevision } });
+      message.success(`${drafts.length.toLocaleString('fa-IR')} عارضه در نسخه ${(reconciled.targetRevision + 1).toLocaleString('fa-IR')} ثبت و منتشر شد`);
+      const createdId = lastCreated?.id;
+      commitDrafts([]); setSelectedDraftIds([]);
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['catalog'] }), queryClient.invalidateQueries({ queryKey: ['features'] })]);
+      await featuresQuery.refetch();
+      if (createdId) window.setTimeout(() => {
+        setSelectedFeatureId(createdId); fitFeatureIds([createdId], 17, 350);
+        setIdentify({ featureId: createdId, pixel: [420, 170] });
+      }, 550);
+      setBottomTab(null);
+    } catch (error) {
+      showApiError(error);
+      if (branchId) { try { await api(`/api/v1/versions/branches/${branchId}`, { method: 'DELETE' }); } catch { /* keep error visible */ } }
+    } finally { setPostingDrafts(false); }
+  };
+
   useEffect(() => { if (selectedFeatureId && featuresQuery.isSuccess && !featuresQuery.isFetching && !features.some((f) => f.id === selectedFeatureId)) { setSelectedFeatureId(null); setIdentify(null); } }, [features, featuresQuery.isFetching, featuresQuery.isSuccess, selectedFeatureId]);
   useEffect(() => {
     if (searchableLayers.length === 0) return;
@@ -1353,6 +1437,48 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
                     <InputNumber size="small" addonAfter="m" value={patternDy} onChange={(v) => setPatternDy(Number(v ?? 0))} aria-label={t('map.entry.spacingY')} style={{ width: 102 }} />
                     <Button size="small" disabled={selectedDraftIds.length === 0} onClick={applyPattern}>{t('map.entry.applyPattern')}</Button>
                     <Button size="small" icon={<DeleteOutlined />} disabled={drafts.length === 0} onClick={clearQueue}>{t('map.entry.clearQueue')}</Button>
+                  </div>
+                  <div className="entry-meta-panel">
+                    <div className="entry-meta-head">
+                      <strong><SaveOutlined /> مشخصات عارضه برای ثبت نهایی</strong>
+                      <span>{selectedDraft ? `در حال ویرایش: ${selectedDraft.name}` : drafts.length ? 'یک پیش‌نویس را از صف انتخاب کنید' : 'ابتدا با ابزارهای بالا روی نقشه ترسیم کنید'}</span>
+                    </div>
+                    {selectedDraft ? (() => {
+                      const selectedType = entryEntityTypes.find((type) => type.id === selectedDraft.entityTypeId);
+                      const schemaFields = selectedType?.schema?.fields ?? [];
+                      return (
+                        <div className="entry-meta-grid">
+                          <label>نوع عارضه *
+                            <Select size="small" showSearch optionFilterProp="label" placeholder="نوع را انتخاب کنید" value={selectedDraft.entityTypeId || undefined}
+                              options={compatibleEntryTypes.map((type) => ({ value: type.id, label: `${type.title} (${({ Point: 'نقطه', LineString: 'خط', Polygon: 'چندضلعی' } as Record<string, string>)[type.geometryKind] ?? type.geometryKind})` }))}
+                              onChange={(v) => { const nextType = entryEntityTypes.find((type) => type.id === String(v)); if (nextType) applyEntryType(selectedDraft.id, nextType); }} />
+                          </label>
+                          <label>امور *
+                            <Select size="small" placeholder="امور را انتخاب کنید" value={selectedDraft.areaId || undefined} options={entryAreas.map((area) => ({ value: area.id, label: area.title }))} onChange={(v) => updateDraft(selectedDraft.id, { areaId: String(v) })} />
+                          </label>
+                          <label>کد کسب‌وکار *
+                            <input dir="ltr" value={selectedDraft.businessCode ?? ''} placeholder="مثلاً SS-901" onChange={(e) => updateDraft(selectedDraft.id, { businessCode: e.target.value })} />
+                          </label>
+                          {schemaFields.map((field) => (
+                            <label key={field.key}>{field.title}{field.required ? ' *' : ''}{field.unit ? ` (${field.unit})` : ''}
+                              {field.type === 'enum' ? (
+                                <Select size="small" placeholder="انتخاب کنید" value={selectedDraft.attrs?.[field.key] || undefined} options={(field.enumValues ?? []).map((ev) => ({ value: ev.code, label: ev.title }))} onChange={(v) => updateDraft(selectedDraft.id, { attrs: { ...(selectedDraft.attrs ?? {}), [field.key]: String(v) } })} />
+                              ) : field.type === 'boolean' ? (
+                                <Select size="small" value={String(selectedDraft.attrs?.[field.key] ?? false)} options={[{ value: 'true', label: t('common.yes') }, { value: 'false', label: t('common.no') }]} onChange={(v) => updateDraft(selectedDraft.id, { attrs: { ...(selectedDraft.attrs ?? {}), [field.key]: v === 'true' } })} />
+                              ) : field.type === 'integer' || field.type === 'decimal' ? (
+                                <InputNumber size="small" style={{ width: '100%' }} step={field.type === 'decimal' ? 0.1 : 1} value={typeof selectedDraft.attrs?.[field.key] === 'number' ? selectedDraft.attrs[field.key] : undefined} onChange={(v) => updateDraft(selectedDraft.id, { attrs: { ...(selectedDraft.attrs ?? {}), [field.key]: v === null || v === undefined ? undefined : Number(v) } })} />
+                              ) : (
+                                <Input size="small" value={selectedDraft.attrs?.[field.key] ?? ''} onChange={(e) => updateDraft(selectedDraft.id, { attrs: { ...(selectedDraft.attrs ?? {}), [field.key]: e.target.value } })} />
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      );
+                    })() : null}
+                    <div className="entry-meta-actions">
+                      <span>{drafts.length ? `در صف ثبت: ${drafts.length.toLocaleString('fa-IR')} پیش‌نویس` : 'برای درج پست انتقال، ابزار «چندضلعی»، «مستطیل» یا «دایره» را انتخاب و محدوده پست را روی نقشه رسم کنید؛ سپس مشخصات را کامل و ثبت نهایی کنید.'}</span>
+                      <Button type="primary" size="small" icon={<CloudUploadOutlined />} loading={postingDrafts} disabled={drafts.length === 0} onClick={() => { void finalizeEntryDrafts(); }}>ثبت نهایی در سرور</Button>
+                    </div>
                   </div>
                   <div className="draft-queue" aria-label={t('map.entry.queue')}>
                     <div className="draft-queue-head">

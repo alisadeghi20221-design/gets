@@ -80,6 +80,10 @@ export interface DraftFeature {
   symbolAngle: number;
   sourceLayerId?: string | null;
   createdAt: number;
+  entityTypeId?: string;
+  areaId?: string;
+  businessCode?: string;
+  attrs?: Record<string, any>;
 }
 
 export type EntryDrawMode = 'Point' | 'LineString' | 'Polygon' | 'Rectangle' | 'Circle' | 'PointOnLine';
