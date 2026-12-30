@@ -34,7 +34,7 @@ const SAMA_TOOLS: ToolDef[] = [
   { key: 'tooltip', label: 'تولتیپ', icon: <InfoOutlinedSafe />, hint: 'فیلدهای تولتیپ شناور' },
   { key: 'labeling', label: 'برچسب‌گذاری', icon: <TagOutlined />, hint: 'برچسب روی عارضه' },
   { key: 'search', label: 'جست‌وجو', icon: <SearchOutlined />, hint: 'جست‌وجوی ساده و پیشرفته' },
-  { key: 'spatialEntry', label: 'ورود اطلاعات مکانی', icon: <NodeIndexOutlined />, hint: 'درج و ویرایش عارضه' },
+  { key: 'spatialEntry', label: 'درج مکانی (ورود اطلاعات)', icon: <NodeIndexOutlined />, hint: 'ترسیم نقطه، خط، چندضلعی و ویرایش پیش‌نویس‌ها' },
   { key: 'external', label: 'گرافیک‌های خارجی', icon: <ImportOutlined />, hint: 'Shapefile، ZIP و GDB' },
   { key: 'reports', label: 'گزارشات', icon: <BarChartOutlined />, hint: 'گزارش‌ساز سازمانی' },
   { key: 'profiles', label: 'پروفایل نقشه', icon: <DashboardOutlined />, hint: 'ذخیره و بازیابی نما' },

@@ -1064,7 +1064,7 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   mapCommandRef.current = (command) => {
     switch (command.type) {
       case 'open-panel': setPanel((prev) => prev === command.panel ? null : command.panel); break;
-      case 'open-bottom': setBottomTab(command.tab); if (command.tab === 'entry') setEntryTool('select'); break;
+      case 'open-bottom': setBottomTab(command.tab); if (command.tab === 'entry') setEntryTool('Point'); break;
       case 'close-overlays': setPanel(null); break;
       case 'set-measure': clearTempGraphics(); setMeasureMode(command.mode); break;
       case 'set-identify': {
@@ -1153,6 +1153,10 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
                 <Tooltip title={t('map.nav.home')}><Button type="text" icon={<HomeOutlined />} aria-label={t('map.nav.home')} onClick={() => { if (!fitAllFeatures()) mapRef.current?.getView().animate({ center: fromLonLat(DEFAULT_VIEW.center), zoom: DEFAULT_VIEW.zoom, rotation: 0, duration: 300 }); }} /></Tooltip>
                 <Tooltip title={t('map.nav.zoomIn')}><Button type="text" icon={<ZoomInOutlined />} aria-label={t('map.nav.zoomIn')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) + 1), duration: 180 }); }} /></Tooltip>
                 <Tooltip title={t('map.nav.rectZoom')}><Button type={rectZoomActive ? 'primary' : 'text'} icon={<BorderOutlined />} aria-label={t('map.nav.rectZoom')} onClick={() => { setMeasureMode(null); setRectZoomActive((v) => !v); }} /></Tooltip>
+                <span className="ref-toolbar-sep" />
+                <Tooltip title="درج مکانی: نقطه، خط، چندضلعی، مستطیل، دایره و ویرایش پیش‌نویس‌ها">
+                  <Button type={bottomTab === 'entry' ? 'primary' : 'text'} className="map-ref-entry-btn" icon={<NodeIndexOutlined />} aria-label="درج مکانی" aria-pressed={bottomTab === 'entry'} onClick={() => { setPanel(null); setMeasureMode(null); setBottomTab((prev) => prev === 'entry' ? null : 'entry'); setEntryTool('Point'); }}>درج مکانی</Button>
+                </Tooltip>
               </div>
             ) : null}
             <div className="map-tool-rail map-panel-rail" role="toolbar" aria-label={t('map.title')}>

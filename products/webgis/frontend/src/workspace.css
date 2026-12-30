@@ -105,6 +105,9 @@ body { font-family: 'Vazirmatn Variable', Vazirmatn, Tahoma, sans-serif !importa
 .map-page.embedded .map-ref-toolbar .ant-btn { width: 34px; height: 34px; border-radius: 10px; color: #264B43; font-size: 15px; }
 .map-page.embedded .map-ref-toolbar .ant-btn:hover { background: #E9F4F0 !important; color: var(--brand) !important; }
 .map-page.embedded .map-ref-toolbar .ant-btn.ant-btn-primary { background: var(--brand) !important; color: #fff !important; box-shadow: 0 5px 13px rgba(15,138,118,.3); }
+.map-page.embedded .map-ref-toolbar .ant-btn.map-ref-entry-btn { width: auto; padding: 0 9px; gap: 5px; font-size: 10.5px; font-weight: 800; height: 32px; color: #8B5B13; background: #FBF0DA; border: 1px solid #F0DCB5; }
+.map-page.embedded .map-ref-toolbar .ant-btn.map-ref-entry-btn:hover { background: #F7E5C4 !important; color: #74480B !important; }
+.map-page.embedded .map-ref-toolbar .ant-btn.map-ref-entry-btn.ant-btn-primary { background: #D98E22 !important; color: #fff !important; border-color: #D98E22; box-shadow: 0 5px 13px rgba(217,142,34,.3); }
 .ref-toolbar-sep { width: 1px; height: 20px; background: #DCE7E1; margin: 0 3px; }
 .map-page.embedded .map-live-coords { bottom: 12px; inset-inline-start: 14px; background: rgba(252,250,244,.95); border-color: rgba(12,65,56,.1); box-shadow: 0 6px 20px rgba(8,42,36,.14); color: #1C463D; font-size: 10.5px; border-radius: 11px; padding: 5px 10px; }
 .map-page.embedded .ol-scale-line { bottom: 45px !important; inset-inline-start: 14px !important; }
