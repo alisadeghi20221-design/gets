@@ -1,10 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, Button, Layout, Menu, Modal, Result, Spin, Tooltip } from 'antd';
-import type { MenuProps } from 'antd';
-import {
-  AppstoreOutlined, BarChartOutlined, EnvironmentOutlined, GlobalOutlined, LogoutOutlined,
-  MenuFoldOutlined, MenuUnfoldOutlined, PictureOutlined, ReadOutlined, TranslationOutlined, UserOutlined,
-} from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Modal, Result, Spin } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import * as signalR from '@microsoft/signalr';
@@ -12,16 +7,20 @@ import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import type { Me, Meta } from './types';
 import { PERM } from './types';
-import { formatDateTime, showApiError } from './utils';
+import { showApiError } from './utils';
 import { shouldLogoutIdle, shouldWarnIdle } from './map/clientLogic';
 import LoginPage from './pages/LoginPage';
 import MapPage from './pages/MapPage';
 import ReportsPage from './pages/ReportsPage';
 import DashboardsPage from './pages/DashboardsPage';
+import AnalyticsModule from './modules/pm/AnalyticsModule';
 import BasemapAdminPage from './pages/BasemapAdminPage';
 import HelpPage from './pages/HelpPage';
+import SettingsPage from './pages/SettingsPage';
+import WorkspaceHeader from './components/workspace/WorkspaceHeader';
+import LauncherRail from './components/workspace/LauncherRail';
+import ToolWindow from './components/workspace/ToolWindow';
 
-const { Header, Sider, Content } = Layout;
 const IDLE_TIMEOUT_MINUTES = 15;
 const LAST_LOGIN_KEY = 'webgis.lastLoginAt';
 
@@ -164,23 +163,10 @@ function AppLayout() {
   }, [me?.sid]);
 
   const permissions = me?.permissions;
-  const navItems = useMemo<MenuProps['items']>(() => {
-    const items: NonNullable<MenuProps['items']> = [];
-    if (permissions?.[PERM.MAP_VIEW]) items.push({ key: '/app/map', icon: <GlobalOutlined />, label: t('nav.map') });
-    if (permissions?.[PERM.REPORTS_RUN]) items.push({ key: '/app/reports', icon: <BarChartOutlined />, label: t('nav.reports') });
-    if (permissions?.[PERM.DASHBOARDS_VIEW]) items.push({ key: '/app/dashboards', icon: <AppstoreOutlined />, label: t('nav.dashboards') });
-    items.push({ key: '/app/help', icon: <ReadOutlined />, label: t('nav.help') });
-    if (permissions?.[PERM.ADMIN_LAYERS]) items.push({ key: '/app/basemaps', icon: <PictureOutlined />, label: t('nav.basemaps') });
-    return items;
-  }, [permissions, t]);
-
-  const setNavCollapsedPersisted = (value: boolean) => {
-    setNavCollapsed(value);
-    try { localStorage.setItem('webgis.nav.collapsed', value ? '1' : '0'); } catch { /* storage unavailable */ }
-  };
-
+  const isMap = location.pathname.startsWith('/app/map');
+  const pageTitles: Record<string, string> = { '/app/reports': 'گزارشات سازمانی', '/app/dashboards': 'داشبوردهای تحلیلی', '/app/help': 'راهنما، آموزش و استانداردها', '/app/basemaps': 'مدیریت نقشه‌های پایه', '/app/settings': 'تنظیمات سامانه' };
+  const pageTitle = Object.entries(pageTitles).find(([path]) => location.pathname.startsWith(path))?.[1];
   const toggleLanguage = () => { void i18n.changeLanguage(language === 'en' ? 'fa' : 'en'); };
-
   if (meQuery.isLoading || metaQuery.isLoading) return <LoadingScreen label={t('loading')} />;
   if (meQuery.isError || !me) {
     return (
@@ -190,83 +176,36 @@ function AppLayout() {
       </div>
     );
   }
-
-  const isMap = location.pathname.startsWith('/app/map');
-  const appTitle = meta?.appTitle || t('appName');
-  const selectedKey = navItems?.map((item) => String(item?.key)).find((key) => location.pathname.startsWith(key)) ?? location.pathname;
-
+  const header = <WorkspaceHeader me={me} meta={meta} language={language} onToggleLanguage={toggleLanguage} onLogout={() => { void signOutToLogin(); }} loggingOut={loggingOut} previousLogin={previousLogin} title={pageTitle ?? meta?.appTitle ?? 'سامانه یکپارچه مکانی انتقال، نگهداری و تعمیرات'} subtitle={pageTitle} />;
+  const idleModal = (
+    <Modal open={idleWarning} title={t('idle.title')} maskClosable={false} closable={false} keyboard={false}
+      onCancel={() => { lastActivityRef.current = Date.now(); setIdleWarning(false); }} footer={[
+        <Button key="out" danger loading={loggingOut} onClick={() => { void signOutToLogin(); }}>{t('idle.now')}</Button>,
+        <Button key="stay" type="primary" onClick={() => { lastActivityRef.current = Date.now(); setIdleWarning(false); setIdleSeconds(60); }}>{t('idle.stay')}</Button>,
+      ]}>
+      <p>{t('idle.desc')}</p>
+      <p className="idle-countdown"><strong>{language === 'en' ? idleSeconds : idleSeconds.toLocaleString('fa-IR')}</strong> {t('idle.remain')}</p>
+    </Modal>
+  );
+  if (isMap) {
+    if (!permissions?.[PERM.MAP_VIEW]) {
+      const target = firstAllowedRoute(permissions);
+      return <div className="ws-root nonmap-root">{header}<div className="ws-content"><Result status="403" title={t('accessDenied')} subTitle={t('accessDeniedSub')} extra={target ? <Button type="primary" onClick={() => window.location.assign(target)}>{t('goAllowed')}</Button> : null} /></div></div>;
+    }
+    return (
+      <div className="ws-root workspace-root">
+        {header}
+        <div className="ws-body"><LauncherRail /><main className="ws-map-area"><MapPage embedded /></main><ToolWindow /></div>
+        {idleModal}
+      </div>
+    );
+  }
   return (
-    <Layout className="app-shell">
-      <Sider
-        breakpoint="lg" collapsedWidth="0" width={230} className="app-sider" collapsible trigger={null}
-        collapsed={navCollapsed}
-        onBreakpoint={(broken) => { if (broken && !navCollapsed) setNavCollapsedPersisted(true); }}
-      >
-        <div className="brand-block">
-          <span className="brand-logo" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
-              <path d="M16 3 5 12l4 15 7-5 7 5 4-15L16 3Z" fill="#14b8a6" />
-              <circle cx="16" cy="13" r="4" fill="#0d2422" />
-            </svg>
-          </span>
-          <div>
-            <div className="brand-title">WebGIS</div>
-            <div className="brand-sub">{appTitle}</div>
-          </div>
-        </div>
-        <Menu theme="dark" mode="inline" selectedKeys={[selectedKey]} items={navItems}
-          onClick={({ key }) => navigate(key)} className="side-menu" aria-label="منوی اصلی" />
-        <div className="sider-foot">
-          <div>{t('sessionActive')}</div>
-          <div className="sider-sub">{meta?.organizationName || t('orgFallback')}</div>
-        </div>
-      </Sider>
-      <Layout>
-        <Header className="app-header">
-          <div className="header-org">
-            <Tooltip title={navCollapsed ? (language === 'en' ? 'Open menu' : 'باز کردن منو') : (language === 'en' ? 'Close menu' : 'بستن منو')}>
-              <Button type="text" className="nav-collapse-btn" icon={navCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-                aria-label={navCollapsed ? 'Open menu' : 'Close menu'} onClick={() => setNavCollapsedPersisted(!navCollapsed)} />
-            </Tooltip>
-            <EnvironmentOutlined className="header-org-icon" />
-            <span className="org-name">{meta?.organizationName || t('orgFallback')}</span>
-          </div>
-          <div className="header-actions">
-            <Tooltip title={t('languageLabel')}>
-              <Button type="text" className="header-lang-btn" icon={<TranslationOutlined />} onClick={toggleLanguage} aria-label={t('languageLabel')}>
-                {t('language')}
-              </Button>
-            </Tooltip>
-            <div className="header-user" title={`${t('lastLogin')}: ${formatDateTime(previousLogin, language)}`}>
-              <Avatar size={34} icon={<UserOutlined />} style={{ background: '#0f766e' }} />
-              <span className="user-trigger-text">
-                <strong>{me.displayName || me.username}</strong>
-                <small>{t('lastLogin')}: {previousLogin ? formatDateTime(previousLogin, language) : t('never')}</small>
-              </span>
-            </div>
-            <Button icon={<LogoutOutlined />} loading={loggingOut} onClick={() => { void signOutToLogin(); }} className="logout-btn">{t('logout')}</Button>
-          </div>
-        </Header>
-        <Content className={`app-content${isMap ? ' app-content--map' : ''}`}>
-          <Outlet />
-        </Content>
-      </Layout>
-      <Modal
-        open={idleWarning}
-        title={t('idle.title')}
-        maskClosable={false}
-        closable={false}
-        keyboard={false}
-        onCancel={() => { lastActivityRef.current = Date.now(); setIdleWarning(false); }}
-        footer={[
-          <Button key="out" danger loading={loggingOut} onClick={() => { void signOutToLogin(); }}>{t('idle.now')}</Button>,
-          <Button key="stay" type="primary" onClick={() => { lastActivityRef.current = Date.now(); setIdleWarning(false); setIdleSeconds(60); }}>{t('idle.stay')}</Button>,
-        ]}
-      >
-        <p>{t('idle.desc')}</p>
-        <p className="idle-countdown"><strong>{language === 'en' ? idleSeconds : idleSeconds.toLocaleString('fa-IR')}</strong> {t('idle.remain')}</p>
-      </Modal>
-    </Layout>
+    <div className="ws-root nonmap-root">
+      {header}
+      <div className="ws-content"><Outlet /></div>
+      {idleModal}
+    </div>
   );
 }
 
@@ -281,8 +220,9 @@ export default function App() {
         <Route path="profiles" element={<Navigate to="/app/map" replace />} />
         <Route path="basemaps" element={<RequirePerm perm={PERM.ADMIN_LAYERS}><BasemapAdminPage /></RequirePerm>} />
         <Route path="reports" element={<RequirePerm perm={PERM.REPORTS_RUN}><ReportsPage /></RequirePerm>} />
-        <Route path="dashboards" element={<RequirePerm perm={PERM.DASHBOARDS_VIEW}><DashboardsPage /></RequirePerm>} />
+        <Route path="dashboards" element={<RequirePerm perm={PERM.DASHBOARDS_VIEW}><AnalyticsModule /></RequirePerm>} />
         <Route path="help" element={<HelpPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="access-denied" element={<Navigate to="/app/map" replace />} />
         <Route path="*" element={<Navigate to="/app/map" replace />} />
       </Route>

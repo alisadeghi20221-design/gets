@@ -49,6 +49,8 @@ import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } fr
 import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
 import { createBasemapTileLayer, type BasemapTileHandle } from '../components/basemapTiles';
 import LayerAttributeTable from '../components/LayerAttributeTable';
+import { onMapCommand, type MapCommand } from '../workspace/mapBus';
+import AssetFileModal from '../components/workspace/AssetFileModal';
 import { SEARCH_OPERATOR_LABELS, getSearchFields, operatorsForField, runAdvancedSearch, runSimpleSearch, type SearchFieldMeta, type SearchOperator } from '../searchLogic';
 import { buildMapPdf, jpegBytesFromDataUrl, pdfFilename } from '../pdfExport';
 import {
@@ -149,7 +151,7 @@ function printSheetHtml(p: PrintPreview): string {
   return `<!doctype html><html lang="${fa ? 'fa' : 'en'}" dir="${dir}"><head><meta charset="utf-8"><title>${escapeHtml(p.title)}</title><style>@page{size:${p.layout === 'portrait' ? 'A4 portrait' : 'A4 landscape'};margin:10mm}*{box-sizing:border-box}body{font-family:Vazirmatn,Tahoma,sans-serif;margin:0;color:#142622;background:#fff}.sheet{padding:6mm;display:flex;flex-direction:column;gap:6mm;min-height:180mm}.head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f766e;padding-bottom:8px}h1{margin:0;font-size:22px}p{margin:3px 0 0;color:#526561;font-size:12px}.meta{font-size:11px;color:#64748b}.map{width:100%;object-fit:contain;max-height:125mm;border-radius:6px;border:1px solid #d7e2df}.bottom{display:flex;justify-content:space-between;gap:20px;font-size:11px}.legend{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:5px 12px}.legend li{display:flex;align-items:center;gap:6px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px}.north{display:inline-flex;flex-direction:column;align-items:center;font-weight:800;color:#0f766e;font-size:12px}.north:before{content:'▲';font-size:22px;line-height:1}</style></head><body><div class="sheet"><div class="head"><div><h1>${escapeHtml(p.title)}</h1>${p.subtitle ? `<p>${escapeHtml(p.subtitle)}</p>` : ''}</div><div class="meta">${escapeHtml(p.generatedAt)}<br>${escapeHtml(p.attribution)}</div></div><img class="map" src="${p.imageUrl}" alt=""><div class="bottom"><div><strong>${lab.l}</strong>${legend ? `<ul class="legend">${legend}</ul>` : ' —'}</div><div style="display:flex;gap:18px;align-items:flex-end"><div class="north">${lab.n}</div><div><strong>${lab.s}</strong><br>${escapeHtml(p.scaleText)}</div></div></div></div></body></html>`;
 }
 
-export default function MapPage() {
+export default function MapPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t, i18n } = useTranslation();
   const language = i18n.language === 'en' ? 'en' : 'fa';
   const { message, modal } = AntApp.useApp();
@@ -178,6 +180,7 @@ export default function MapPage() {
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [identify, setIdentify] = useState<IdentifyState>(null);
   const [identifyMode, setIdentifyMode] = useState(false);
+  const [assetFileOpen, setAssetFileOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [liveCoords, setLiveCoords] = useState<[number, number] | null>(null);
   const [viewCenter, setViewCenter] = useState<[number, number]>(savedInitialView?.center ?? DEFAULT_VIEW.center);
@@ -720,16 +723,26 @@ export default function MapPage() {
   // Measurement draw.
   useEffect(() => {
     const map = mapRef.current, source = tempSourceRef.current; if (!map || !source || !measureMode) return;
-    const draw = new Draw({ type: measureMode === 'distance' ? 'LineString' : 'Point', source }); dblClickRef.current?.setActive(false);
+    const drawType = measureMode === 'area' ? 'Polygon' : measureMode === 'distance' ? 'LineString' : 'Point';
+    const draw = new Draw({ type: drawType, source }); dblClickRef.current?.setActive(false);
     draw.on('drawend', (evt) => {
       const geom = evt.feature.getGeometry(); if (!geom) return;
       if (measureMode === 'distance') {
         const meters = getLength(geom as LineString, { projection: 'EPSG:3857' });
-        const text = language === 'en' ? `Distance: ${meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`}` : `فاصله: ${meters >= 1000 ? `${(meters / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 2 })} کیلومتر` : `${Math.round(meters).toLocaleString('fa-IR')} متر`}`;
+        const value = meters >= 1000 ? (meters / 1000).toLocaleString(language === 'en' ? 'en-US' : 'fa-IR', { maximumFractionDigits: 2 }) : Math.round(meters).toLocaleString(language === 'en' ? 'en-US' : 'fa-IR');
+        const unit = meters >= 1000 ? (language === 'en' ? 'km' : 'کیلومتر') : (language === 'en' ? 'm' : 'متر');
+        const text = language === 'en' ? `Distance: ${value} ${unit}` : `فاصله: ${value} ${unit}`;
+        setMeasureText(text); message.info(text);
+      } else if (measureMode === 'area') {
+        const sqMeters = getArea(geom as any, { projection: 'EPSG:3857' });
+        const useKm = sqMeters >= 1_000_000; const value = useKm ? sqMeters / 1_000_000 : sqMeters;
+        const formatted = value.toLocaleString(language === 'en' ? 'en-US' : 'fa-IR', { maximumFractionDigits: 2 });
+        const unit = useKm ? (language === 'en' ? 'km²' : 'کیلومترمربع') : (language === 'en' ? 'm²' : 'مترمربع');
+        const text = language === 'en' ? `Area: ${formatted} ${unit}` : `مساحت: ${formatted} ${unit}`;
         setMeasureText(text); message.info(text);
       } else {
         const [lon, lat] = toLonLat((geom as Point).getCoordinates()); const coord = (geom as Point).getCoordinates();
-        const label = new Feature({ geometry: new Point(coord), name: `${lat.toFixed(5)}, ${lon.toFixed(5)}` }); label.set('measurePoint', true);
+        const label = new Feature({ geometry: new Point(coord), name: `${lat.toFixed(5)}, ${lon.toFixed(5)}` }); label.set('measurePoint', true); source.addFeature(label);
         const text = language === 'en' ? `Location: ${lat.toFixed(6)}, ${lon.toFixed(6)}` : `مکان: ${lat.toFixed(6)} , ${lon.toFixed(6)}`; setMeasureText(text); message.info(text);
       }
       setMeasureMode(null);
@@ -1047,6 +1060,39 @@ export default function MapPage() {
   const popupDefect = monitorPopup?.kind === 'defect' ? monitoring.defects.find((d) => d.id === monitorPopup.id) : undefined;
   const popupIncident = monitorPopup?.kind === 'incident' ? monitoring.incidents.find((i) => i.id === monitorPopup.id) : undefined;
   const popupBase = monitorPopup?.kind === 'visitBase' ? monitoring.visitBases.find((b) => b.id === monitorPopup.id) : undefined;
+  const mapCommandRef = useRef<(command: MapCommand) => void>(() => {});
+  mapCommandRef.current = (command) => {
+    switch (command.type) {
+      case 'open-panel': setPanel((prev) => prev === command.panel ? null : command.panel); break;
+      case 'open-bottom': setBottomTab(command.tab); if (command.tab === 'entry') setEntryTool('select'); break;
+      case 'close-overlays': setPanel(null); break;
+      case 'set-measure': clearTempGraphics(); setMeasureMode(command.mode); break;
+      case 'set-identify': {
+        const next = command.enabled ?? (command.toggle ? !identifyMode : identifyMode);
+        setIdentifyMode(next); if (!next) setIdentify(null); break;
+      }
+      case 'update-layer-pref': updateLayerPref(command.layerId, command.patch); break;
+      case 'clear-temp': clearTempGraphics(); break;
+      case 'history': goHistory(command.dir); break;
+      case 'zoom': { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) + command.dir), duration: 180 }); break; }
+      case 'home': if (!fitAllFeatures()) mapRef.current?.getView().animate({ center: fromLonLat(DEFAULT_VIEW.center), zoom: DEFAULT_VIEW.zoom, rotation: 0, duration: 300 }); break;
+      case 'rect-zoom': setRectZoomActive((prev) => command.active ?? !prev); break;
+      case 'fly-to-feature': setSelectedFeatureId(command.featureId); fitFeatureIds([command.featureId], 17, 300); break;
+      case 'show-layer': updateLayerPref(command.layerId, { visible: command.visible ?? true }); break;
+      case 'draw-track': {
+        clearTempGraphics();
+        const source = tempSourceRef.current; if (!source || command.points.length === 0) break;
+        const coords = command.points.map((p) => fromLonLat([p.lon, p.lat]));
+        if (coords.length > 1) source.addFeature(new Feature({ geometry: new LineString(coords), trackLine: true }));
+        coords.forEach((coord, index) => { const point = new Feature({ geometry: new Point(coord), trackPoint: true, label: command.points[index]?.time ?? String(index + 1) }); point.setId(`track-${index}`); source.addFeature(point); });
+        const bounds = coords.reduce((acc, coord) => extendExtent(acc, [coord[0], coord[1], coord[0], coord[1]]), [Infinity, Infinity, -Infinity, -Infinity]);
+        if (Number.isFinite(bounds[0])) mapRef.current?.getView().fit(bounds, { padding: [80, 80, 80, 80], maxZoom: 17, duration: 320 });
+        break;
+      }
+      default: break;
+    }
+  };
+  useEffect(() => onMapCommand((command) => { mapCommandRef.current(command); }), []);
   const panelTitle: Record<PanelKey, string> = {
     layers: t('map.panelLayers'), basemap: t('map.basemap.title'), search: t('map.panelSearch'), style: t('map.panelStyle'), thematic: t('map.panelThematic'),
     profiles: t('map.panelProfiles'), external: t('map.panelExternal'), coords: t('map.panelCoords'), print: t('map.panelPrint'),
@@ -1084,7 +1130,7 @@ export default function MapPage() {
   };
 
   return (
-    <div className="map-page client-map-page">
+    <div className={`map-page client-map-page${embedded ? ' embedded' : ''}`}>
       <div className="client-map-layout">
         <div className="map-main-column">
           <div className="map-stage">
@@ -1092,6 +1138,23 @@ export default function MapPage() {
             <div className="map-tooltip" ref={tooltipRef} role="tooltip" />
             {basemapError ? <Alert className="map-floating-alert" type="warning" showIcon title={t('map.basemap.title')} description={language === 'en' ? 'Some basemap tiles could not be loaded.' : 'برخی کاشی‌های نقشه پایه بارگذاری نشدند.'} /> : null}
 
+            {embedded ? (
+              <div className="map-ref-toolbar" role="toolbar" aria-label="نوار ابزار نقشه">
+                <Tooltip title="پروفایل‌های نقشه"><Button type="text" icon={<SaveOutlined />} aria-label="پروفایل‌های نقشه" onClick={() => choosePanel('profiles')} /></Tooltip>
+                <Tooltip title="نقشه‌های پایه"><Button type="text" icon={<GlobalOutlined />} aria-label="نقشه‌های پایه" onClick={() => choosePanel('basemap')} /></Tooltip>
+                <span className="ref-toolbar-sep" />
+                <Tooltip title={identifyMode ? 'اطلاعات عارضه روشن است؛ برای خاموش‌کردن کلیک کنید' : 'اطلاعات عارضه؛ برای مشاهده پاپ‌اپ با کلیک روی عارضه روشن کنید'}><Button type={identifyMode ? 'primary' : 'text'} icon={<InfoCircleOutlined />} aria-label="اطلاعات عارضه" aria-pressed={identifyMode} onClick={() => { if (identifyMode) setIdentify(null); setIdentifyMode((value) => !value); }} /></Tooltip>
+                <Tooltip title={t('map.nav.clearTemp')}><Button type="text" icon={<ClearOutlined />} aria-label={t('map.nav.clearTemp')} onClick={clearTempGraphics} /></Tooltip>
+                <span className="ref-toolbar-sep" />
+                <Tooltip title={t('map.nav.prevView')}><Button type="text" icon={<UndoOutlined />} aria-label={t('map.nav.prevView')} disabled={history.index <= 0} onClick={() => goHistory(-1)} /></Tooltip>
+                <Tooltip title={t('map.nav.nextView')}><Button type="text" icon={<RedoOutlined />} aria-label={t('map.nav.nextView')} disabled={history.index >= history.items.length - 1} onClick={() => goHistory(1)} /></Tooltip>
+                <span className="ref-toolbar-sep" />
+                <Tooltip title={t('map.nav.zoomOut')}><Button type="text" icon={<ZoomOutOutlined />} aria-label={t('map.nav.zoomOut')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) - 1), duration: 180 }); }} /></Tooltip>
+                <Tooltip title={t('map.nav.home')}><Button type="text" icon={<HomeOutlined />} aria-label={t('map.nav.home')} onClick={() => { if (!fitAllFeatures()) mapRef.current?.getView().animate({ center: fromLonLat(DEFAULT_VIEW.center), zoom: DEFAULT_VIEW.zoom, rotation: 0, duration: 300 }); }} /></Tooltip>
+                <Tooltip title={t('map.nav.zoomIn')}><Button type="text" icon={<ZoomInOutlined />} aria-label={t('map.nav.zoomIn')} onClick={() => { const v = mapRef.current?.getView(); if (v) v.animate({ zoom: clampZoom((v.getZoom() ?? 12) + 1), duration: 180 }); }} /></Tooltip>
+                <Tooltip title={t('map.nav.rectZoom')}><Button type={rectZoomActive ? 'primary' : 'text'} icon={<BorderOutlined />} aria-label={t('map.nav.rectZoom')} onClick={() => { setMeasureMode(null); setRectZoomActive((v) => !v); }} /></Tooltip>
+              </div>
+            ) : null}
             <div className="map-tool-rail map-panel-rail" role="toolbar" aria-label={t('map.title')}>
               {([
                 ['layers', <AppstoreOutlined key="i" />, t('map.panelLayers')],
@@ -1168,11 +1231,13 @@ export default function MapPage() {
                   ))}
                 </div>
                 <div className="popup-actions">
+                  <Button size="small" icon={<FolderOpenOutlined />} onClick={() => setAssetFileOpen(true)}>پرونده تجهیز</Button>
                   <Button size="small" icon={<AimOutlined />} onClick={() => { fitFeatureIds([identifyFeature.id], 17, 300); }}>{t('map.popup.zoom')}</Button>
                   <Button size="small" type="primary" icon={<FileTextOutlined />} onClick={() => setDetailOpen(true)}>{t('map.popup.more')}</Button>
                 </div>
               </div>
             ) : null}
+            <AssetFileModal open={assetFileOpen && !!identifyFeature} onClose={() => setAssetFileOpen(false)} feature={identifyFeature} layer={identifyLayer} type={identifyType} />
 
             {monitorPopup && (popupDefect || popupIncident || popupBase) ? (
               <div className="map-popup monitor-popup" role="dialog" aria-label={t('map.monitor.defectDetails')} style={{ left: Math.min((monitorPopup.pixel?.[0] ?? 260) + 14, 760), top: Math.min((monitorPopup.pixel?.[1] ?? 160) + 14, 360) }}>
