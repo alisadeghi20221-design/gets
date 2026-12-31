@@ -3,9 +3,9 @@ import {
   Alert, App as AntApp, Button, Checkbox, Drawer, Empty, Input, InputNumber, Modal, Result, Segmented, Select, Slider, Space, Spin, Table, Tag, Tooltip,
 } from 'antd';
 import {
-  AimOutlined, AppstoreOutlined, BgColorsOutlined, BorderOutlined, CheckOutlined, ClearOutlined, CloseOutlined, CloudUploadOutlined,
-  ColumnWidthOutlined, CompassOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EnvironmentOutlined, FilePdfOutlined,
-  FileTextOutlined, FolderOpenOutlined, GlobalOutlined, HomeOutlined, InfoCircleOutlined, LeftOutlined, MinusOutlined, NodeIndexOutlined,
+  AimOutlined, AppstoreOutlined, BgColorsOutlined, BorderOutlined, ClearOutlined, CloseOutlined, CloudUploadOutlined,
+  ColumnWidthOutlined, CompassOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, EnvironmentOutlined, EyeOutlined, FilePdfOutlined,
+  FileTextOutlined, FolderOpenOutlined, FolderOutlined, GlobalOutlined, HomeOutlined, InfoCircleOutlined, LeftOutlined, MinusOutlined, NodeIndexOutlined,
   PlusOutlined, PrinterOutlined, PushpinOutlined, RedoOutlined, ReloadOutlined, RightOutlined, SaveOutlined, SearchOutlined,
   TableOutlined, ThunderboltOutlined, UndoOutlined, ZoomInOutlined, ZoomOutOutlined,
 } from '@ant-design/icons';
@@ -43,7 +43,7 @@ import { defaults as defaultControls, OverviewMap, ScaleLine } from 'ol/control'
 import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
 import { api, buildQuery, uploadApi } from '../api';
-import type { AreaInfo, BasemapCatalogResponse, Catalog, EntityType, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
+import type { AreaInfo, BasemapCatalogResponse, Catalog, EntityType, FeatureCollection, GeoFeature, GeoGeometry, LayerDef, LayerGroupDef, LayerStyle, MapProfile, MapProfileContent, Me } from '../types';
 import { PERM } from '../types';
 import { apiErrorMessage, formatDateTime, parseProfileContent, showApiError } from '../utils';
 import { buildProfileContent, findOwnProfileByName, normalizeProfileName } from '../basemapLogic';
@@ -80,6 +80,9 @@ type Condition = { id: string; layerId: string; fieldKey: string; operator: Sear
 type DraftHistory = { past: DraftFeature[][]; present: DraftFeature[]; future: DraftFeature[][] };
 type IdentifyState = { featureId: string; pixel: [number, number] } | null;
 type PrintPreview = { imageUrl: string; layout: 'landscape' | 'portrait'; title: string; subtitle: string; generatedAt: string; legend: { title: string; color: string }[]; scaleText: string; attribution: string; basemapOmitted: boolean; language: string };
+type LayerTreeLeaf = { kind: 'layer'; key: string; layer: LayerDef; count: number };
+type LayerTreeFolder = { kind: 'group'; key: string; group: LayerGroupDef; children: LayerTreeNode[]; count: number };
+type LayerTreeNode = LayerTreeLeaf | LayerTreeFolder;
 
 function readLocal<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
@@ -173,7 +176,9 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   const [hiddenBasemapKeys, setHiddenBasemapKeys] = useState<string[]>(() => readLocal('webgis.hiddenBasemaps', []));
   const [layerPrefs, setLayerPrefs] = useState<Record<string, LayerPref>>(() => readLocal('webgis.layerPrefs', {}));
   const [areaLayerVisibility, setAreaLayerVisibility] = useState<Record<string, boolean>>(() => readLocal('webgis.areaLayerVisibility', {}));
-  const [expandedLayerIds, setExpandedLayerIds] = useState<Record<string, boolean>>({});
+  const [collapsedAreaIds, setCollapsedAreaIds] = useState<Record<string, boolean>>({});
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Record<string, boolean>>({});
+  const [expandedLayerKeys, setExpandedLayerKeys] = useState<Record<string, boolean>>({});
   const [externalPrefs, setExternalPrefs] = useState<ExternalLayerPref[]>(() => readLocal('webgis.externalPrefs', []));
   const [removedExternalIds, setRemovedExternalIds] = useState<string[]>(() => readLocal('webgis.removedExternalIds', []));
   const [uploadingExternal, setUploadingExternal] = useState(false);
@@ -262,6 +267,7 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   const layers = useMemo(() => [...(catalog?.layers ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [catalog]);
   const layerById = useMemo(() => new Map(layers.map((layer) => [layer.id, layer])), [layers]);
   const typeById = useMemo(() => new Map((catalog?.entityTypes ?? []).map((type) => [type.id, type])), [catalog]);
+  const layerGroupById = useMemo(() => new Map((catalog?.layerGroups ?? []).map((group) => [group.id, group])), [catalog]);
   const orgBasemaps = useMemo(() => [...(basemapsQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [basemapsQuery.data]);
   const areas = useMemo(() => [...(areasQuery.data?.items ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)), [areasQuery.data]);
   const areaById = useMemo(() => new Map(areas.map((area) => [area.id, area])), [areas]);
@@ -1192,21 +1198,51 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
     layers: orgLayers.map((layer) => ({ layer, count: features.filter((f) => f.properties.areaId === area.id && f.properties.layerId === layer.id).length }))
       .filter((entry) => entry.count > 0 || features.length === 0),
   })).filter((group) => group.layers.length > 0);
-  const layerGroups = orgLayers.map((layer) => {
-    const entries = areaGroups.flatMap(({ area, layers: areaLayers }) => {
-      const entry = areaLayers.find((item) => item.layer.id === layer.id);
-      return entry ? [{ area, count: entry.count }] : [];
-    });
-    return {
-      layer,
-      entries,
-      count: entries.reduce((sum, entry) => sum + entry.count, 0),
-      typeTitle: typeById.get(layer.typeId)?.title ?? '',
-      visibleAreas: entries.filter(({ area }) => isLayerVisibleInArea(layer, area)).length,
+  const buildAreaLayerTree = (entries: { layer: LayerDef; count: number }[]): LayerTreeNode[] => {
+    const folders = new Map<string, LayerTreeFolder>();
+    const roots: LayerTreeNode[] = [];
+    const folderFor = (group: LayerGroupDef) => {
+      let folder = folders.get(group.id);
+      if (!folder) {
+        folder = { kind: 'group', key: `group:${group.id}`, group, children: [], count: 0 };
+        folders.set(group.id, folder);
+      }
+      return folder;
     };
-  });
-  const visibleLayerCount = layerGroups.filter(({ layer, entries }) =>
-    entries.length > 0 ? entries.some(({ area }) => isLayerVisibleInArea(layer, area)) : layerPrefs[layer.id]?.visible !== false).length;
+    for (const entry of entries) {
+      const leaf: LayerTreeLeaf = { kind: 'layer', key: `layer:${entry.layer.id}`, layer: entry.layer, count: entry.count };
+      const group = entry.layer.groupId ? layerGroupById.get(entry.layer.groupId) : undefined;
+      if (group) folderFor(group).children.push(leaf);
+      else roots.push(leaf);
+    }
+    const attached = new Set<string>();
+    const attachFolder = (folder: LayerTreeFolder): void => {
+      if (attached.has(folder.group.id)) return;
+      attached.add(folder.group.id);
+      const parentGroup = folder.group.parentGroupId ? layerGroupById.get(folder.group.parentGroupId) : undefined;
+      if (parentGroup) {
+        const parent = folderFor(parentGroup);
+        parent.children.push(folder);
+        attachFolder(parent);
+      } else {
+        roots.push(folder);
+      }
+    };
+    for (const folder of [...folders.values()]) attachFolder(folder);
+    const withCounts = (node: LayerTreeNode): LayerTreeNode => {
+      if (node.kind === 'layer') return node;
+      node.children = node.children.map(withCounts);
+      node.count = node.children.reduce((sum, child) => sum + child.count, 0);
+      return node;
+    };
+    // Keep the operator's order inside every area: substation equipment first, then line equipment, then other folders.
+    const folderRank = (group: LayerGroupDef) => group.code === 'substation-equipment' ? 0 : group.code === 'line-equipment' ? 1 : 100 + group.sortOrder;
+    const nodeRank = (node: LayerTreeNode) => node.kind === 'group' ? folderRank(node.group) : 10000 + node.layer.sortOrder;
+    const sortTree = (items: LayerTreeNode[]): LayerTreeNode[] => items.map(withCounts).sort((a, b) => nodeRank(a) - nodeRank(b))
+      .map((node) => node.kind === 'group' ? { ...node, children: sortTree(node.children) } : node);
+    return sortTree(roots);
+  };
+  const visibleLayerCount = orgLayers.filter(isLayerVisibleAnywhere).length;
   const displayCount = (value: number) => language === 'en' ? value.toLocaleString('en-US') : value.toLocaleString('fa-IR');
   const legendLayers = [
     ...orgLayers.filter(isLayerVisibleAnywhere),
@@ -1219,16 +1255,6 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
   const toggleAreaLayerVisibility = (area: AreaInfo, layer: LayerDef, checked: boolean) => {
     setAreaLayerVisibility((prev) => ({ ...prev, [`${area.code}:${layer.code}`]: checked }));
     if (checked && layerPrefs[layer.id]?.visible === false) updateLayerPref(layer.id, { visible: true });
-  };
-  const toggleLayerVisibility = (layer: LayerDef, entries: { area: AreaInfo; count: number }[], checked: boolean) => {
-    if (entries.length > 0) {
-      setAreaLayerVisibility((prev) => {
-        const next = { ...prev };
-        for (const { area } of entries) next[`${area.code}:${layer.code}`] = checked;
-        return next;
-      });
-    }
-    updateLayerPref(layer.id, { visible: checked });
   };
   const setAllOrgLayersVisible = (visible: boolean) => {
     setAreaLayerVisibility((prev) => {
@@ -1254,6 +1280,61 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
     if (scaleLockedNow && tool !== 'select') { message.warning(t('map.entry.locked', { min: scaleLock.minZoom, max: scaleLock.maxZoom })); return; }
     setMeasureMode(null); setRectZoomActive(false); setEntryTool(tool);
   };
+  const renderLayerTreeNodes = (area: AreaInfo, nodes: LayerTreeNode[]): React.ReactNode => nodes.map((node) => {
+    if (node.kind === 'layer') {
+      const { layer, count } = node;
+      const leafKey = `${area.id}:${layer.id}`;
+      const isExpanded = expandedLayerKeys[leafKey] === true;
+      const visible = isLayerVisibleInArea(layer, area);
+      const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
+      const opacity = layerPrefs[layer.id]?.opacity ?? 1;
+      const isTarget = targetLayerId === layer.id;
+      const toggleExpanded = () => setExpandedLayerKeys((prev) => ({ ...prev, [leafKey]: !prev[leafKey] }));
+      return (
+        <div key={node.key} className={`layer-leaf${visible ? '' : ' is-off'}${isExpanded ? ' is-expanded' : ''}`}>
+          <div className="layer-leaf-row">
+            <Checkbox checked={visible} onChange={(e) => toggleAreaLayerVisibility(area, layer, e.target.checked)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`} />
+            <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()} layer-leaf-swatch`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
+            <button type="button" className="layer-leaf-title" aria-expanded={isExpanded} onClick={toggleExpanded}>{layer.title}</button>
+            {isTarget ? <span role="img" aria-label={t('map.layers.target')} title={t('map.layers.target')} className="layer-leaf-target"><AimOutlined /></span> : null}
+            <span className="layer-leaf-count">{displayCount(count)}</span>
+            <Tooltip title={t('map.attributeTable.title')}>
+              <Button type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />} aria-label={`${t('map.attributeTable.title')} - ${layer.title}`} onClick={() => openLayerTable(layer.id)} />
+            </Tooltip>
+            <button type="button" className="layer-leaf-chevron" aria-expanded={isExpanded} aria-label={isExpanded ? t('map.layers.collapse') : t('map.layers.expand')} onClick={toggleExpanded}>
+              <RightOutlined className={isExpanded ? 'open' : ''} />
+            </button>
+          </div>
+          {isExpanded ? (
+            <div className="layer-leaf-detail">
+              <div className="layer-opacity-line">
+                <span>{t('map.layers.opacity')}</span>
+                <Slider min={0.1} max={1} step={0.05} value={opacity} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={t('map.layers.opacity') + ' ' + layer.title} />
+                <strong>{Math.round(opacity * 100)}%</strong>
+              </div>
+              <div className="layer-card-actions">
+                <Button size="small" icon={<BgColorsOutlined />} onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}>{t('map.layers.symbology')}</Button>
+                <Button size="small" type={isTarget ? 'primary' : 'default'} icon={<AimOutlined />} onClick={() => setTargetLayerId(layer.id)}>{isTarget ? t('map.layers.target') : t('map.layers.setTarget')}</Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+    const groupKey = `${area.id}:${node.group.id}`;
+    const collapsed = collapsedGroupKeys[groupKey] === true;
+    return (
+      <div key={node.key} className={`layer-folder${collapsed ? ' is-collapsed' : ''}`}>
+        <button type="button" className="layer-folder-head" aria-expanded={!collapsed} onClick={() => setCollapsedGroupKeys((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }))}>
+          <RightOutlined className={collapsed ? '' : 'open'} />
+          {collapsed ? <FolderOutlined /> : <FolderOpenOutlined />}
+          <span className="layer-folder-title">{node.group.title}</span>
+          <span className="layer-folder-count">{displayCount(node.count)}</span>
+        </button>
+        {!collapsed ? <div className="layer-folder-body">{renderLayerTreeNodes(area, node.children)}</div> : null}
+      </div>
+    );
+  });
 
   return (
     <div className={`map-page client-map-page${embedded ? ' embedded' : ''}`}>
@@ -1671,94 +1752,37 @@ export default function MapPage({ embedded = false }: { embedded?: boolean } = {
                 </div>
               </div>
 
-              {areaGroups.length > 0 ? (
-                <div className="layers-areas">
-                  <div className="layers-block-title">{t('common.area')}</div>
-                  <div className="layers-area-chips">
-                    {areaGroups.map(({ area, layers: areaLayers }) => {
-                      const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
-                      const allChecked = checks.length > 0 && checks.every(Boolean);
-                      const someChecked = checks.some(Boolean) && !allChecked;
-                      const total = areaLayers.reduce((sum, item) => sum + item.count, 0);
-                      return (
-                        <Tooltip key={area.id} title={`${area.code} · ${area.title}`}>
-                          <button
-                            type="button" role="checkbox" aria-checked={someChecked ? 'mixed' : allChecked}
-                            className={`layers-area-chip${allChecked ? ' is-on' : ''}`}
-                            onClick={() => toggleAreaVisibility(area, areaLayers.map((item) => item.layer), !allChecked)}
-                            aria-label={`${t('map.layers.toggleArea')} ${area.title}`}
-                          >
-                            <span className="layers-area-chip-check">{allChecked ? <CheckOutlined /> : someChecked ? <MinusOutlined /> : null}</span>
-                            <span className="layers-area-chip-name">{area.title}</span>
-                            <span className="layers-area-chip-count">{displayCount(total)}</span>
-                          </button>
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-
-              {orgLayers.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : (
-                <div className="layers-list">
-                  {layerGroups.map(({ layer, entries, count, typeTitle, visibleAreas }) => {
-                    const isExpanded = expandedLayerIds[layer.id] === true;
-                    const globalVisible = layerPrefs[layer.id]?.visible !== false;
-                    const allVisible = entries.length > 0 ? visibleAreas === entries.length : globalVisible;
-                    const someVisible = entries.length > 0 && visibleAreas > 0 && !allVisible;
-                    const color = styleColor({ ...(layer.style ?? {}), ...(layerPrefs[layer.id]?.style ?? {}) });
-                    const opacity = layerPrefs[layer.id]?.opacity ?? 1;
-                    const isTarget = targetLayerId === layer.id;
-                    const toggleExpanded = () => setExpandedLayerIds((prev) => ({ ...prev, [layer.id]: !prev[layer.id] }));
+              {areaGroups.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('map.layers.noLayers')} /> : (
+                <div className="layers-tree">
+                  {areaGroups.map(({ area, layers: areaLayers }) => {
+                    const checks = areaLayers.map(({ layer }) => isLayerVisibleInArea(layer, area));
+                    const allChecked = checks.length > 0 && checks.every(Boolean);
+                    const someChecked = checks.some(Boolean) && !allChecked;
+                    const total = areaLayers.reduce((sum, item) => sum + item.count, 0);
+                    const collapsed = collapsedAreaIds[area.id] === true;
+                    const toggleCollapsed = () => setCollapsedAreaIds((prev) => ({ ...prev, [area.id]: !prev[area.id] }));
                     return (
-                      <section key={layer.id} className={`layer-card${allVisible ? '' : ' is-hidden'}${isExpanded ? ' is-expanded' : ''}${isTarget ? ' is-target' : ''}`}>
-                        <div className="layer-card-head">
-                          <Checkbox
-                            checked={allVisible} indeterminate={someVisible}
-                            onChange={(e) => toggleLayerVisibility(layer, entries, e.target.checked)}
-                            aria-label={`${t('map.layers.toggle')} ${layer.title}`}
-                          />
-                          <span className={`legend-swatch legend-${layer.geometryKind.toLowerCase()} layer-card-swatch`} style={{ color, background: layer.geometryKind === 'Point' ? color : undefined, borderColor: color }} />
-                          <button type="button" className="layer-card-toggle" aria-expanded={isExpanded} onClick={toggleExpanded}>
-                            <span className="layer-card-title">{layer.title}</span>
-                            <span className="layer-card-meta">{typeTitle ? `${typeTitle} · ` : ''}{t('map.layers.featureCount', { n: displayCount(count) })}</span>
+                      <section key={area.id} className={`layer-area-node${collapsed ? ' is-collapsed' : ''}`}>
+                        <div className="layer-area-head">
+                          <button type="button" className="layer-area-chevron" aria-expanded={!collapsed} aria-label={area.title} onClick={toggleCollapsed}>
+                            <RightOutlined className={collapsed ? '' : 'open'} />
                           </button>
-                          {isTarget ? <Tag color="cyan" className="layer-card-target">{t('map.layers.target')}</Tag> : null}
-                          <Tooltip title={t('map.attributeTable.title')}>
-                            <Button type="text" size="small" className="layer-table-trigger" icon={<TableOutlined />} aria-label={`${t('map.attributeTable.title')} - ${layer.title}`} onClick={() => openLayerTable(layer.id)} />
+                          <span className="layer-area-icon"><EnvironmentOutlined /></span>
+                          <button type="button" className="layer-area-title" onClick={toggleCollapsed}>{area.title}</button>
+                          <span className="layer-area-count">{displayCount(total)}</span>
+                          <Tooltip title={allChecked ? t('map.layers.hideAreaLayers') : t('map.layers.showAreaLayers')}>
+                            <Button
+                              type="text" size="small"
+                              className={`layer-area-visibility${allChecked ? ' is-on' : someChecked ? ' is-partial' : ''}`}
+                              icon={<EyeOutlined />} aria-pressed={allChecked}
+                              aria-label={allChecked ? t('map.layers.hideAreaLayers') : t('map.layers.showAreaLayers')}
+                              onClick={() => toggleAreaVisibility(area, areaLayers.map((item) => item.layer), !allChecked)}
+                            />
                           </Tooltip>
-                          <button type="button" className="layer-card-chevron" aria-expanded={isExpanded} aria-label={isExpanded ? t('map.layers.collapse') : t('map.layers.expand')} onClick={toggleExpanded}>
-                            <RightOutlined className={isExpanded ? 'open' : ''} />
-                          </button>
                         </div>
-                        {isExpanded ? (
-                          <div className="layer-card-body">
-                            <div className="layer-opacity-line">
-                              <span>{t('map.layers.opacity')}</span>
-                              <Slider min={0.1} max={1} step={0.05} value={opacity} onChange={(v) => updateLayerPref(layer.id, { opacity: v })} aria-label={t('map.layers.opacity') + ' ' + layer.title} />
-                              <strong>{Math.round(opacity * 100)}%</strong>
-                            </div>
-                            <div className="layer-card-actions">
-                              <Button size="small" icon={<BgColorsOutlined />} onClick={() => { setStyleLayerId(layer.id); setPanel('style'); }}>{t('map.layers.symbology')}</Button>
-                              <Button size="small" type={isTarget ? 'primary' : 'default'} icon={<AimOutlined />} onClick={() => setTargetLayerId(layer.id)}>{isTarget ? t('map.layers.target') : t('map.layers.setTarget')}</Button>
-                            </div>
-                            {entries.length > 0 ? (
-                              <div className="layer-card-areas">
-                                <div className="layer-card-areas-title">{t('map.layers.displayInAreas')}</div>
-                                <div className="layer-area-options">
-                                  {entries.map(({ area, count: areaCount }) => {
-                                    const active = isLayerVisibleInArea(layer, area);
-                                    return (
-                                      <button key={area.id} type="button" role="checkbox" aria-checked={active} className={`layer-area-toggle${active ? ' is-on' : ''}`} onClick={() => toggleAreaLayerVisibility(area, layer, !active)} aria-label={`${t('map.layers.toggle')} ${layer.title} ${area.title}`}>
-                                        <span className="layer-area-toggle-check">{active ? <CheckOutlined /> : null}</span>
-                                        <span className="layer-area-toggle-name">{area.title}</span>
-                                        <span className="layer-area-toggle-count">{displayCount(areaCount)}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            ) : null}
+                        {!collapsed ? (
+                          <div className="layer-area-body">
+                            {renderLayerTreeNodes(area, buildAreaLayerTree(areaLayers))}
                           </div>
                         ) : null}
                       </section>
